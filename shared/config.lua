@@ -151,6 +151,7 @@ Config.Authorization = {
 }
 
 Config.Pfx = "craft:"
+Config.AdminCommand = 'forgecrafting'
 Config.CreateTableCommand = 'create'
 Config.EditMenuCommand = 'edit'
 Config.Debug = false

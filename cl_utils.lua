@@ -1,6 +1,9 @@
 -- Client utility and administration menu via pr_bridge
 
+local admin = ForgeCraftingAdmin
+
 local function notify(title, message, msgType)
+    if admin.notify(message, msgType) then return end
     if pr_lib.notifications and pr_lib.notifications.Notify then
         pr_lib.notifications.Notify({
             title = title or locales.main_title,
@@ -10,42 +13,16 @@ local function notify(title, message, msgType)
     end
 end
 
-local function registerCraftingCommand(command, event)
-    if not command or command == '' then return end
-
-    RegisterCommand(command, function()
-        pr_lib.callback.trigger('forge-crafting:PermisionCheck', function(hasPerm)
-            if hasPerm then
-                TriggerEvent(event)
-            end
-        end)
-    end, false)
-end
-
-registerCraftingCommand(Config.CreateTableCommand, "forge-crafting:CreateMenu")
-registerCraftingCommand(Config.EditMenuCommand, "forge-crafting:EditMenu")
-registerCraftingCommand("benchmodels", "forge-crafting:BenchModelsMenu")
-registerCraftingCommand("receitas", "forge-crafting:RecipeCatalogMenu")
-registerCraftingCommand("recipecatalog", "forge-crafting:RecipeCatalogMenu")
-
-if Config.Pfx and Config.Pfx ~= '' then
-    registerCraftingCommand(Config.Pfx .. Config.CreateTableCommand, "forge-crafting:CreateMenu")
-    registerCraftingCommand(Config.Pfx .. Config.EditMenuCommand, "forge-crafting:EditMenu")
-    registerCraftingCommand(Config.Pfx .. "benchmodels", "forge-crafting:BenchModelsMenu")
-    registerCraftingCommand(Config.Pfx .. "receitas", "forge-crafting:RecipeCatalogMenu")
-    registerCraftingCommand(Config.Pfx .. "recipecatalog", "forge-crafting:RecipeCatalogMenu")
-end
-
-AddEventHandler('forge-crafting:EditMenu', function()
-    pr_lib.callback.trigger('forge-crafting:PermisionCheck', function(hasPerm)
+admin.bindMenu('forge-crafting:EditMenu', function()
+    admin.call('forge-crafting:PermisionCheck', function(hasPerm)
         if not hasPerm then return end
-        pr_lib.callback.trigger('forge-crafting:GetList', function(data)
+        admin.call('forge-crafting:GetList', function(data)
             local options = {}
             -- Criar uma nova mesa de crafting
             options[#options + 1] = {
                 title = locales.new_crafting_table,
                 icon = 'plus',
-                event = 'forge-crafting:CreateMenu',
+                onSelect = function() admin.open('forge-crafting:CreateMenu') end,
                 description = locales.desc_new_crafting_table,
                 arrow = true
             }
@@ -54,7 +31,7 @@ AddEventHandler('forge-crafting:EditMenu', function()
             options[#options + 1] = {
                 title = locales.manage_bench_models or "Gerenciar Modelos de Bancadas",
                 icon = 'cube',
-                event = 'forge-crafting:BenchModelsMenu',
+                onSelect = OpenBenchModelsMenu,
                 description = locales.desc_manage_bench_models or "Cadastre ou personalize modelos 3D, offsets da DUI, animações e câmera.",
                 arrow = true
             }
@@ -64,7 +41,7 @@ AddEventHandler('forge-crafting:EditMenu', function()
                 title = "Construtor e Calibrador de Bancada DUI",
                 icon = "drafting-compass",
                 onSelect = function()
-                    ExecuteCommand("createbench")
+                    admin.open("forge-crafting:BenchToolMenu")
                 end,
                 description = "Spawna prop (ex: gr_prop_gr_bench_02a), calibra coordenadas da DUI no prop com Builder 3D e salva.",
                 arrow = true
@@ -87,7 +64,7 @@ AddEventHandler('forge-crafting:EditMenu', function()
                 icon = "book-open",
                 description = "Biblioteca de receitas: cadastre novas receitas, edite ou importe predefinições.",
                 arrow = true,
-                event = "forge-crafting:RecipeCatalogMenu"
+                onSelect = OpenRecipeCatalogMenu
             }
 
             if data then
@@ -96,7 +73,7 @@ AddEventHandler('forge-crafting:EditMenu', function()
                     options[#options + 1] = {
                         title = dat.craft_name,
                         icon = 'wrench',
-                        event = 'forge-crafting:OpenEditFunctions',
+                        onSelect = function(args) admin.open('forge-crafting:OpenEditFunctions', args) end,
                         description = (dat.model_slug and ("Modelo: " .. dat.model_slug .. " | ") or "") .. locales.listdescription,
                         arrow = true,
                         args = {
@@ -111,32 +88,32 @@ AddEventHandler('forge-crafting:EditMenu', function()
                 end
             end
 
-            pr_lib.RegisterContext({
+            admin.registerContext({
                 id = 'crafting_list',
                 menu = 'menu_crafting',
                 title = locales.list,
                 options = options
             })
-            pr_lib.showContext('crafting_list')
+            admin.showContext('crafting_list')
         end)
     end)
 end)
 
 local function openJobConfigurationDialog(cb)
-    pr_lib.callback.trigger('forge-crafting:fetchFrameworkAuthList', function(authData)
+    admin.call('forge-crafting:fetchFrameworkAuthList', function(authData)
         authData = authData or {}
         local jobOptions = authData.jobs or {}
         local gangOptions = authData.gangs or {}
 
         if #jobOptions == 0 and #gangOptions == 0 then
-            pr_lib.callback.trigger('forge-crafting:fetchJobs', function(legacyJobs)
+            admin.call('forge-crafting:fetchJobs', function(legacyJobs)
                 for _, j in pairs(legacyJobs or {}) do
                     jobOptions[#jobOptions + 1] = { label = j.label, value = j.value, name = j.value, default_label = j.label }
                 end
             end)
         end
 
-        local step1 = pr_lib.inputDialog("Restrição de Bancada", {
+        local step1 = admin.inputDialog("Restrição de Bancada", {
             {
                 type = 'select',
                 label = "Tipo de Organização",
@@ -165,7 +142,7 @@ local function openJobConfigurationDialog(cb)
                 return
             end
 
-            local step2 = pr_lib.inputDialog("Configurar Restrição de Emprego", {
+            local step2 = admin.inputDialog("Configurar Restrição de Emprego", {
                 {
                     type = 'select',
                     label = "Emprego Autorizado",
@@ -223,7 +200,7 @@ local function openJobConfigurationDialog(cb)
                 return
             end
 
-            local step2 = pr_lib.inputDialog("Configurar Restrição de Facção / Gangue", {
+            local step2 = admin.inputDialog("Configurar Restrição de Facção / Gangue", {
                 {
                     type = 'select',
                     label = "Facção / Gangue Autorizada",
@@ -273,10 +250,10 @@ local function openJobConfigurationDialog(cb)
     end)
 end
 
-AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
-    pr_lib.callback.trigger('forge-crafting:PermisionCheck', function(hasPerm)
+admin.bindMenu('forge-crafting:OpenEditFunctions', function(args)
+    admin.call('forge-crafting:PermisionCheck', function(hasPerm)
         if not hasPerm then return end
-        pr_lib.RegisterContext({
+        admin.registerContext({
             id = 'edit_opcije',
             title = args.craft_name,
             menu = "crafting_list",
@@ -288,26 +265,25 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                         { label = locales.current_name, value = args.craft_name },
                     },
                     onSelect = function()
-                        local input = pr_lib.inputDialog(args.craft_name, {
+                        local input = admin.inputDialog(args.craft_name, {
                             { type = 'input', label = locales.new_name, placeholder = locales.desc_new_name, required = true, icon = "signature" },
                         })
-                        if not input then return pr_lib.showContext('edit_opcije') end
-                        local warning = pr_lib.alertDialog({
+                        if not input then return admin.showContext('edit_opcije') end
+                        local warning = admin.alertDialog({
                             header = locales.automaticmessage,
                             content = locales.sure_question .. args.craft_name .. locales.to_question .. input[1] .. "?",
                             centered = true,
                             cancel = true
                         })
                         if warning == "confirm" then
-                            TriggerServerEvent("forge-crafting:ChangeName", args.craft_id, input[1])
+                            if not admin.write("forge-crafting:ChangeName", args.craft_id, input[1]) then return end
                             notify(locales.main_title,
                                 locales.changedname .. args.craft_name .. locales.to_question .. input[1],
                                 "success")
-                            Wait(100)
-                            TriggerServerEvent("forge-crafting:Update")
-                            TriggerEvent('forge-crafting:EditMenu')
+                            if not admin.hosted() then Wait(100) end
+                            admin.open('forge-crafting:EditMenu')
                         else
-                            pr_lib.showContext('edit_opcije')
+                            admin.showContext('edit_opcije')
                             notify(locales.main_title, locales.canceled_namechanging, "inform")
                         end
                     end,
@@ -319,13 +295,13 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                         { label = locales.current_offset or "Offset Atual", value = args.offset },
                     },
                     onSelect = function()
-                        local input = pr_lib.inputDialog(locales.change_height, {
+                        local input = admin.inputDialog(locales.change_height, {
                             { type = 'number', label = locales.new_height, default = args.offset, required = true, min = -10.0, max = 10.0, precision = 2, step = 0.01 },
                         })
-                        if not input then return pr_lib.showContext('edit_opcije') end
-                        TriggerServerEvent("forge-crafting:UpdateHeight", input[1], args.craft_id)
-                        Wait(100)
-                        TriggerEvent('forge-crafting:EditMenu')
+                        if not input then return admin.showContext('edit_opcije') end
+                        if not admin.write("forge-crafting:UpdateHeight", input[1], args.craft_id) then return end
+                        if not admin.hosted() then Wait(100) end
+                        admin.open('forge-crafting:EditMenu')
                     end,
                 },
                 {
@@ -338,8 +314,8 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                 title = locales.add_new_item,
                                 icon = "plus",
                                 onSelect = function()
-                                    pr_lib.callback.trigger('forge-crafting:GetListItems', function(result)
-                                        local adder = pr_lib.inputDialog(args.craft_name, {
+                                    admin.call('forge-crafting:GetListItems', function(result)
+                                        local adder = admin.inputDialog(args.craft_name, {
                                             { type = 'select', label = locales.item, description = locales.desc_add_1, options = GetBaseItems(), required = true, searchable = true },
                                             { type = 'input', label = locales.item_label, description = locales.desc_add_2, required = true },
                                             { type = 'number', label = locales.craft_items_amount, description = locales.desc_add_3, required = true, min = 1 },
@@ -350,9 +326,9 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                             { type = 'number', label = locales.item_level, description = locales.desc_add_8, required = false },
                                             { type = 'number', label = "XP concedido", description = "Quantidade de experiência concedida ao fabricar este item", required = false, default = 10, min = 0 },
                                         })
-                                        if not adder then return TriggerEvent('forge-crafting:OpenEditFunctions', args) end
+                                        if not adder then return admin.open('forge-crafting:OpenEditFunctions', args) end
                                         local recipeTable = createRecipe(adder[5])
-                                        if not recipeTable then return TriggerEvent('forge-crafting:OpenEditFunctions', args) end
+                                        if not recipeTable then return admin.open('forge-crafting:OpenEditFunctions', args) end
                                         local data = {
                                             craft_id = args.craft_id,
                                             main_item = adder[1],
@@ -365,10 +341,10 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                             level = adder[8] and tonumber(adder[8]) or nil,
                                             xp = adder[9] and tonumber(adder[9]) or 10
                                         }
-                                        TriggerServerEvent("forge-crafting:AddItemCrafting", data)
+                                        if not admin.write("forge-crafting:AddItemCrafting", data) then return end
                                         notify(locales.main_title, locales.success_add_item, "success")
-                                        Wait(100)
-                                        TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                        if not admin.hosted() then Wait(100) end
+                                        admin.open('forge-crafting:OpenEditFunctions', args)
                                     end, args.craft_id)
                                 end,
                             },
@@ -377,10 +353,10 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                 icon = "layer-group",
                                 description = "Selecione receitas do catálogo global para adicionar a esta bancada",
                                 onSelect = function()
-                                    pr_lib.callback.trigger('forge-crafting:getRecipeCatalog', function(catalog)
+                                    admin.call('forge-crafting:getRecipeCatalog', function(catalog)
                                         if not catalog or #catalog == 0 then
                                             notify(locales.main_title or "Crafting", "Nenhuma receita encontrada no catálogo global. Use o menu de catálogo para cadastrar ou importar receitas.", "error")
-                                            return TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                            return admin.open('forge-crafting:OpenEditFunctions', args)
                                         end
 
                                         local selectOptions = {}
@@ -392,7 +368,7 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                             }
                                         end
 
-                                        local linkInput = pr_lib.inputDialog("Vincular Receitas à Bancada", {
+                                        local linkInput = admin.inputDialog("Vincular Receitas à Bancada", {
                                             {
                                                 type = 'select',
                                                 label = "Selecione as Receitas",
@@ -407,17 +383,17 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                         })
 
                                         if not linkInput or not linkInput[1] or #linkInput[1] == 0 then
-                                            return TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                            return admin.open('forge-crafting:OpenEditFunctions', args)
                                         end
 
                                         local selectedItems = linkInput[1]
-                                        pr_lib.callback.trigger('forge-crafting:linkRecipesToBench', function(success, added, updated)
+                                        admin.call('forge-crafting:linkRecipesToBench', function(success, added, updated)
                                             if success then
-                                                Wait(150)
-                                                TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                                if not admin.hosted() then Wait(150) end
+                                                admin.open('forge-crafting:OpenEditFunctions', args)
                                             else
                                                 notify(locales.main_title or "Crafting", added or "Falha ao vincular receitas.", "error")
-                                                TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                                admin.open('forge-crafting:OpenEditFunctions', args)
                                             end
                                         end, args.craft_id, selectedItems)
                                     end)
@@ -425,7 +401,7 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                             }
                         }
 
-                        pr_lib.callback.trigger('forge-crafting:GetListItems', function(result)
+                        admin.call('forge-crafting:GetListItems', function(result)
                             if result and type(result) == "table" then
                                 for i = 1, #result do
                                     local someData = result[i]
@@ -435,7 +411,7 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                         icon = "cube",
                                         arrow = true,
                                         onSelect = function()
-                                            pr_lib.RegisterContext({
+                                            admin.registerContext({
                                                 id = 'edit_options_items',
                                                 menu = 'items_listiii',
                                                 title = someData.item_label,
@@ -445,18 +421,18 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                                         icon = "trash",
                                                         description = locales.desc_deleting_item,
                                                         onSelect = function()
-                                                            local warning = pr_lib.alertDialog({
+                                                            local warning = admin.alertDialog({
                                                                 header = locales.automaticmessage,
                                                                 content = locales.sure_delete_item .. someData.item_label .. "?",
                                                                 centered = true,
                                                                 cancel = true
                                                             })
                                                             if warning == "confirm" then
-                                                                TriggerServerEvent("forge-crafting:UpdateItems", args.craft_id, someData.item, nil, "delete")
-                                                                Wait(100)
-                                                                TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                                                if not admin.write("forge-crafting:UpdateItems", args.craft_id, someData.item, nil, "delete") then return end
+                                                                if not admin.hosted() then Wait(100) end
+                                                                admin.open('forge-crafting:OpenEditFunctions', args)
                                                             else
-                                                                pr_lib.showContext('edit_options_items')
+                                                                admin.showContext('edit_options_items')
                                                             end
                                                         end,
                                                     },
@@ -465,13 +441,13 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                                         icon = "clock",
                                                         description = locales.desc_change_time,
                                                         onSelect = function()
-                                                            local timer = pr_lib.inputDialog(locales.new_time, {
+                                                            local timer = admin.inputDialog(locales.new_time, {
                                                                 { type = 'number', label = locales.new_time_input, default = someData.time, required = true, min = 1 },
                                                             })
-                                                            if not timer then return pr_lib.showContext('edit_options_items') end
-                                                            TriggerServerEvent("forge-crafting:UpdateItems", args.craft_id, someData.item, timer[1], "time")
-                                                            Wait(100)
-                                                            TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                                            if not timer then return admin.showContext('edit_options_items') end
+                                                            if not admin.write("forge-crafting:UpdateItems", args.craft_id, someData.item, timer[1], "time") then return end
+                                                            if not admin.hosted() then Wait(100) end
+                                                            admin.open('forge-crafting:OpenEditFunctions', args)
                                                         end,
                                                     },
                                                     {
@@ -479,15 +455,15 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                                         icon = "scroll",
                                                         description = locales.desc_change_recipe,
                                                         onSelect = function()
-                                                            local updatera = pr_lib.inputDialog(args.craft_name, {
+                                                            local updatera = admin.inputDialog(args.craft_name, {
                                                                 { type = 'number', label = locales.how_many_items, description = locales.desc_add_5, required = true, min = 1 },
                                                             })
-                                                            if not updatera then return pr_lib.showContext('edit_options_items') end
+                                                            if not updatera then return admin.showContext('edit_options_items') end
                                                             local recipeTable = createRecipe(updatera[1])
-                                                            if not recipeTable then return pr_lib.showContext('edit_options_items') end
-                                                            TriggerServerEvent("forge-crafting:UpdateItems", args.craft_id, someData.item, recipeTable, "recipe")
-                                                            Wait(100)
-                                                            TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                                            if not recipeTable then return admin.showContext('edit_options_items') end
+                                                            if not admin.write("forge-crafting:UpdateItems", args.craft_id, someData.item, recipeTable, "recipe") then return end
+                                                            if not admin.hosted() then Wait(100) end
+                                                            admin.open('forge-crafting:OpenEditFunctions', args)
                                                         end,
                                                     },
                                                     {
@@ -495,13 +471,13 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                                         icon = "signature",
                                                         description = locales.desc_change_label,
                                                         onSelect = function()
-                                                            local name = pr_lib.inputDialog(args.craft_name, {
+                                                            local name = admin.inputDialog(args.craft_name, {
                                                                 { type = 'input', label = locales.item_label, default = someData.item_label, required = true },
                                                             })
-                                                            if not name then return pr_lib.showContext('edit_options_items') end
-                                                            TriggerServerEvent("forge-crafting:UpdateItems", args.craft_id, someData.item, name[1], "label")
-                                                            Wait(100)
-                                                            TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                                            if not name then return admin.showContext('edit_options_items') end
+                                                            if not admin.write("forge-crafting:UpdateItems", args.craft_id, someData.item, name[1], "label") then return end
+                                                            if not admin.hosted() then Wait(100) end
+                                                            admin.open('forge-crafting:OpenEditFunctions', args)
                                                         end,
                                                     },
                                                     {
@@ -509,13 +485,13 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                                         icon = "plus-minus",
                                                         description = locales.desc_change_amount,
                                                         onSelect = function()
-                                                            local amount = pr_lib.inputDialog(args.craft_name, {
+                                                            local amount = admin.inputDialog(args.craft_name, {
                                                                 { type = 'number', label = locales.item_amount, default = someData.amount, required = true, min = 1 },
                                                             })
-                                                            if not amount then return pr_lib.showContext('edit_options_items') end
-                                                            TriggerServerEvent("forge-crafting:UpdateItems", args.craft_id, someData.item, amount[1], "amount")
-                                                            Wait(100)
-                                                            TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                                            if not amount then return admin.showContext('edit_options_items') end
+                                                            if not admin.write("forge-crafting:UpdateItems", args.craft_id, someData.item, amount[1], "amount") then return end
+                                                            if not admin.hosted() then Wait(100) end
+                                                            admin.open('forge-crafting:OpenEditFunctions', args)
                                                         end,
                                                     },
                                                     {
@@ -523,13 +499,13 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                                         icon = "box",
                                                         description = locales.desc_change_model,
                                                         onSelect = function()
-                                                            local model = pr_lib.inputDialog(args.craft_name, {
+                                                            local model = admin.inputDialog(args.craft_name, {
                                                                 { type = 'input', label = locales.item_model, default = someData.model or "", required = false },
                                                             })
-                                                            if not model then return pr_lib.showContext('edit_options_items') end
-                                                            TriggerServerEvent("forge-crafting:UpdateItems", args.craft_id, someData.item, model[1], "model")
-                                                            Wait(100)
-                                                            TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                                            if not model then return admin.showContext('edit_options_items') end
+                                                            if not admin.write("forge-crafting:UpdateItems", args.craft_id, someData.item, model[1], "model") then return end
+                                                            if not admin.hosted() then Wait(100) end
+                                                            admin.open('forge-crafting:OpenEditFunctions', args)
                                                         end,
                                                     },
                                                     {
@@ -537,13 +513,13 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                                         icon = "person-walking",
                                                         description = locales.desc_change_anim,
                                                         onSelect = function()
-                                                            local anim = pr_lib.inputDialog(args.craft_name, {
+                                                            local anim = admin.inputDialog(args.craft_name, {
                                                                 { type = 'input', label = locales.item_anim, default = someData.anim or "", required = false },
                                                             })
-                                                            if not anim then return pr_lib.showContext('edit_options_items') end
-                                                            TriggerServerEvent("forge-crafting:UpdateItems", args.craft_id, someData.item, anim[1], "anim")
-                                                            Wait(100)
-                                                            TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                                            if not anim then return admin.showContext('edit_options_items') end
+                                                            if not admin.write("forge-crafting:UpdateItems", args.craft_id, someData.item, anim[1], "anim") then return end
+                                                            if not admin.hosted() then Wait(100) end
+                                                            admin.open('forge-crafting:OpenEditFunctions', args)
                                                         end,
                                                     },
                                                     {
@@ -551,13 +527,13 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                                         icon = "star",
                                                         description = locales.desc_change_level,
                                                         onSelect = function()
-                                                            local level = pr_lib.inputDialog(args.craft_name, {
+                                                            local level = admin.inputDialog(args.craft_name, {
                                                                 { type = 'number', label = locales.item_level, default = someData.level or 0, required = false },
                                                             })
-                                                            if not level then return pr_lib.showContext('edit_options_items') end
-                                                            TriggerServerEvent("forge-crafting:UpdateItems", args.craft_id, someData.item, level[1], "level")
-                                                            Wait(100)
-                                                            TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                                            if not level then return admin.showContext('edit_options_items') end
+                                                            if not admin.write("forge-crafting:UpdateItems", args.craft_id, someData.item, level[1], "level") then return end
+                                                            if not admin.hosted() then Wait(100) end
+                                                            admin.open('forge-crafting:OpenEditFunctions', args)
                                                         end,
                                                     },
                                                     {
@@ -565,30 +541,30 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                                         icon = "award",
                                                         description = "Modificar a quantidade de experiência concedida ao fabricar este item.",
                                                         onSelect = function()
-                                                            local xpDialog = pr_lib.inputDialog(args.craft_name, {
+                                                            local xpDialog = admin.inputDialog(args.craft_name, {
                                                                 { type = 'number', label = "XP ao Fabricar", default = someData.xp or 10, required = true, min = 0 },
                                                             })
-                                                            if not xpDialog then return pr_lib.showContext('edit_options_items') end
-                                                            TriggerServerEvent("forge-crafting:UpdateItems", args.craft_id, someData.item, xpDialog[1], "xp")
-                                                            Wait(100)
-                                                            TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                                                            if not xpDialog then return admin.showContext('edit_options_items') end
+                                                            if not admin.write("forge-crafting:UpdateItems", args.craft_id, someData.item, xpDialog[1], "xp") then return end
+                                                            if not admin.hosted() then Wait(100) end
+                                                            admin.open('forge-crafting:OpenEditFunctions', args)
                                                         end,
                                                     }
                                                 }
                                             })
-                                            pr_lib.showContext('edit_options_items')
+                                            admin.showContext('edit_options_items')
                                         end,
                                     }
                                 end
                             end
 
-                            pr_lib.RegisterContext({
+                            admin.registerContext({
                                 id = 'items_listiii',
                                 menu = 'edit_opcije',
                                 title = locales.list_itemsa,
                                 options = options
                             })
-                            pr_lib.showContext('items_listiii')
+                            admin.showContext('items_listiii')
                         end, args.craft_id)
                     end,
                 },
@@ -597,7 +573,7 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                     icon = "briefcase",
                     description = locales.desc_job_options,
                     onSelect = function()
-                        pr_lib.callback.trigger('forge-crafting:CheckOptionsEnable', function(isPublic)
+                        admin.call('forge-crafting:CheckOptionsEnable', function(isPublic)
                             local jobOptions = {}
 
                             jobOptions[#jobOptions + 1] = {
@@ -606,10 +582,10 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                 description = locales.desc_enable_jobs,
                                 onSelect = function()
                                     openJobConfigurationDialog(function(configuredJob)
-                                        if not configuredJob then return pr_lib.showContext('jobs_editss') end
-                                        TriggerServerEvent("forge-crafting:ChangeJobs", args.craft_id, configuredJob)
-                                        Wait(100)
-                                        TriggerEvent('forge-crafting:EditMenu')
+                                        if not configuredJob then return admin.showContext('jobs_editss') end
+                                        if not admin.write("forge-crafting:ChangeJobs", args.craft_id, configuredJob) then return end
+                                        if not admin.hosted() then Wait(100) end
+                                        admin.open('forge-crafting:EditMenu')
                                     end)
                                 end,
                             }
@@ -620,20 +596,20 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                     icon = "lock-open",
                                     description = locales.desc_disable_jobs,
                                     onSelect = function()
-                                        TriggerServerEvent("forge-crafting:RemoveRequirement", args.craft_id)
-                                        Wait(100)
-                                        TriggerEvent('forge-crafting:EditMenu')
+                                        if not admin.write("forge-crafting:RemoveRequirement", args.craft_id) then return end
+                                        if not admin.hosted() then Wait(100) end
+                                        admin.open('forge-crafting:EditMenu')
                                     end,
                                 }
                             end
 
-                            pr_lib.RegisterContext({
+                            admin.registerContext({
                                 id = 'jobs_editss',
                                 menu = 'edit_opcije',
                                 title = locales.job_options,
                                 options = jobOptions
                             })
-                            pr_lib.showContext('jobs_editss')
+                            admin.showContext('jobs_editss')
                         end, args.craft_id)
                     end,
                 },
@@ -642,7 +618,7 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                     icon = "location-dot",
                     description = locales.desc_change_coords,
                     onSelect = function()
-                        pr_lib.callback.trigger("forge-crafting:GetEntityModel", function(model)
+                        admin.call("forge-crafting:GetEntityModel", function(model)
                             updateModelPosition(model, args)
                         end, args.craft_id)
                     end,
@@ -652,18 +628,18 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                     icon = "map-pin",
                     description = locales.desc_blip_setup,
                     onSelect = function()
-                        pr_lib.callback.trigger("forge-crafting:GetEntityCoords", function(coords)
-                            local blip = pr_lib.inputDialog(locales.blip_creation, {
+                        admin.call("forge-crafting:GetEntityCoords", function(coords)
+                            local blip = admin.inputDialog(locales.blip_creation, {
                                 { type = 'number', label = locales.blip_sprite, required = true, max = 883, min = 0 },
                                 { type = 'number', label = locales.blip_colour, required = true, max = 85, min = 0 },
                                 { type = 'input', label = locales.blip_scale, required = true, default = "0.7" },
                                 { type = 'input', label = locales.blip_label, required = true, default = args.craft_name, icon = "signature" },
                             })
-                            if not blip then return pr_lib.showContext('edit_opcije') end
+                            if not blip then return admin.showContext('edit_opcije') end
                             local blip_data = { sprite = blip[1], colour = blip[2], scale = tonumber(blip[3]) or 0.7, blip_label = blip[4] }
-                            TriggerServerEvent("forge-crafting:UpdateBlip", blip_data, args.craft_id, args.craft_name)
-                            Wait(100)
-                            TriggerEvent('forge-crafting:EditMenu')
+                            if not admin.write("forge-crafting:UpdateBlip", blip_data, args.craft_id, args.craft_name) then return end
+                            if not admin.hosted() then Wait(100) end
+                            admin.open('forge-crafting:EditMenu')
                         end, args.craft_id)
                     end,
                 },
@@ -672,7 +648,7 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                     icon = "fa-solid fa-person-walking-dashed-line-arrow-right",
                     description = locales.desc_teleport or "Teleporta até as coordenadas da bancada.",
                     onSelect = function()
-                        pr_lib.callback.trigger("forge-crafting:GetEntityCoords", function(coords)
+                        admin.call("forge-crafting:GetEntityCoords", function(coords)
                             if coords then
                                 local ped = PlayerPedId()
                                 DoScreenFadeOut(250)
@@ -686,7 +662,7 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                             else
                                 notify(locales.main_title, "Coordenadas da bancada não encontradas.", "error")
                             end
-                            TriggerEvent('forge-crafting:OpenEditFunctions', args)
+                            admin.open('forge-crafting:OpenEditFunctions', args)
                         end, args.craft_id)
                     end,
                 },
@@ -698,7 +674,7 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                         { label = "Modelo Atual", value = args.model_slug or "default" }
                     },
                     onSelect = function()
-                        pr_lib.callback.trigger('forge-crafting:getBenchModels', function(models)
+                        admin.call('forge-crafting:getBenchModels', function(models)
                             if not models or #models == 0 then
                                 return notify(locales.main_title, "Nenhum modelo cadastrado.", "error")
                             end
@@ -709,20 +685,20 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                                     description = string.format("Prop: %s | Slug: %s", m.model, m.slug),
                                     icon = "cube",
                                     onSelect = function()
-                                        TriggerServerEvent("forge-crafting:UpdateBenchModel", args.craft_id, m.slug)
+                                        if not admin.write("forge-crafting:UpdateBenchModel", args.craft_id, m.slug) then return end
                                         args.model_slug = m.slug
-                                        Wait(150)
-                                        TriggerEvent('forge-crafting:EditMenu')
+                                        if not admin.hosted() then Wait(150) end
+                                        admin.open('forge-crafting:EditMenu')
                                     end
                                 }
                             end
-                            pr_lib.RegisterContext({
+                            admin.registerContext({
                                 id = 'select_bench_model_edit',
                                 title = locales.change_bench_model or "Alterar Modelo da Bancada",
                                 menu = 'edit_opcije',
                                 options = modelOptions
                             })
-                            pr_lib.showContext('select_bench_model_edit')
+                            admin.showContext('select_bench_model_edit')
                         end)
                     end
                 },
@@ -731,20 +707,19 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
                     icon = "trash",
                     description = locales.desc_deleting,
                     onSelect = function()
-                        local warning = pr_lib.alertDialog({
+                        local warning = admin.alertDialog({
                             header = locales.automaticmessage,
                             content = locales.sure_delete .. args.craft_name .. "?",
                             centered = true,
                             cancel = true
                         })
                         if warning == "confirm" then
-                            TriggerServerEvent("forge-crafting:DeleteTable", args.craft_id, args.craft_name)
+                            if not admin.write("forge-crafting:DeleteTable", args.craft_id, args.craft_name) then return end
                             notify(locales.main_title, locales.sucessfullydeleted .. " " .. args.craft_name, "success")
-                            Wait(100)
-                            TriggerServerEvent("forge-crafting:Update")
-                            TriggerEvent('forge-crafting:EditMenu')
+                            if not admin.hosted() then Wait(100) end
+                            admin.open('forge-crafting:EditMenu')
                         else
-                            pr_lib.showContext('edit_opcije')
+                            admin.showContext('edit_opcije')
                             notify(locales.main_title, locales.deleting_cancelation, "inform")
                         end
                     end,
@@ -752,7 +727,7 @@ AddEventHandler('forge-crafting:OpenEditFunctions', function(args)
             }
         })
 
-        pr_lib.showContext('edit_opcije')
+        admin.showContext('edit_opcije')
     end)
 end)
 
@@ -811,7 +786,7 @@ local function placeBenchWithGizmo(modelName, initialCoords, initialHeading, tit
     SetEntityCollision(obj, false, false)
     FreezeEntityPosition(obj, true)
 
-    local confirmedResult, finalResult = gizmoApi.await(obj, {
+    local confirmedResult, finalResult = admin.world(gizmoApi.await, obj, {
         title = title or "Posicionar Bancada (TAB para modo de precisao)",
         offset = vector3(0.0, 0.0, 0.0),
         precisionMode = false,
@@ -843,18 +818,17 @@ local function placeBenchWithGizmo(modelName, initialCoords, initialHeading, tit
 end
 
 function updateModelPosition(model, args)
-    pr_lib.callback.trigger("forge-crafting:GetEntityCoords", function(coords)
+    admin.call("forge-crafting:GetEntityCoords", function(coords)
         local initialCoords = coords or GetEntityCoords(PlayerPedId())
         local initialHeading = (coords and coords.w) or 0.0
 
         placeBenchWithGizmo(model, initialCoords, initialHeading, "Editar Posicao: " .. (args.craft_name or ""), function(newCoords, newHeading, confirmed)
             if confirmed and newCoords then
                 local new_position = vector4(newCoords.x, newCoords.y, newCoords.z, newHeading)
-                TriggerServerEvent("forge-crafting:UpdatePosition", new_position, args.craft_id, args.craft_name)
-                Wait(100)
-                TriggerServerEvent("forge-crafting:Update")
+                if not admin.write("forge-crafting:UpdatePosition", new_position, args.craft_id, args.craft_name) then return end
+                if not admin.hosted() then Wait(100) end
             end
-            TriggerEvent('forge-crafting:OpenEditFunctions', args)
+            admin.open('forge-crafting:OpenEditFunctions', args)
         end)
     end, args.craft_id)
 end
@@ -862,7 +836,7 @@ end
 function createRecipe(numRecipe)
     local recipetable = {}
     for i = 1, numRecipe do
-        local recipeInput = pr_lib.inputDialog(locales.recipeitem .. ' (' .. i .. '/' .. numRecipe .. ')', {
+        local recipeInput = admin.inputDialog(locales.recipeitem .. ' (' .. i .. '/' .. numRecipe .. ')', {
             { type = 'select', label = locales.item, description = locales.desc_add_1, options = GetBaseItems(), required = true, searchable = true },
             { type = 'input', label = locales.item_label, description = locales.desc_add_2, required = true },
             { type = 'number', label = locales.how_much, description = locales.desc_how_much, required = true },
@@ -873,11 +847,11 @@ function createRecipe(numRecipe)
     return recipetable
 end
 
-AddEventHandler("forge-crafting:CreateMenu", function()
-    pr_lib.callback.trigger('forge-crafting:PermisionCheck', function(hasPerm)
+admin.bindMenu("forge-crafting:CreateMenu", function()
+    admin.call('forge-crafting:PermisionCheck', function(hasPerm)
         if not hasPerm then return end
 
-        pr_lib.callback.trigger('forge-crafting:getBenchModels', function(benchModels)
+        admin.call('forge-crafting:getBenchModels', function(benchModels)
             local modelOptions = {}
             local modelsBySlug = {}
 
@@ -894,13 +868,13 @@ AddEventHandler("forge-crafting:CreateMenu", function()
                 modelOptions[1] = { label = "Padrão (xm3_prop_xm3_bench_04b)", value = "default" }
             end
 
-            local input = pr_lib.inputDialog(locales.creation_menu or "Criar Bancada de Crafting", {
+            local input = admin.inputDialog(locales.creation_menu or "Criar Bancada de Crafting", {
                 { type = 'input', label = locales.table_name or "Nome da Bancada", placeholder = locales.desc_tablename or "Ex: Armaria Central", required = true, icon = "signature" },
                 { type = 'select', label = "Perfil da Bancada", description = "Selecione o modelo 3D pré-configurado e calibrado", options = modelOptions, default = modelOptions[1].value, required = true, searchable = true, icon = "fa-solid fa-cubes" },
                 { type = "checkbox", label = "Restringir por Emprego ou Facção", checked = false },
                 { type = "checkbox", label = locales.blip or "Criar Blip no Mapa", checked = false },
             })
-            if not input then return TriggerEvent('forge-crafting:EditMenu') end
+            if not input then return admin.open('forge-crafting:EditMenu') end
 
             local benchName = input[1]
             local selectedSlug = input[2]
@@ -910,7 +884,7 @@ AddEventHandler("forge-crafting:CreateMenu", function()
             local selectedProfile = modelsBySlug[selectedSlug]
             local propModel = selectedProfile and selectedProfile.model or "xm3_prop_xm3_bench_04b"
 
-            pr_lib.callback.trigger("forge-crafting:TableExist", function(exist)
+            admin.call("forge-crafting:TableExist", function(exist)
                 if exist then return notify(locales.main_title or "Crafting", locales.already_exist or "Uma bancada com este nome já existe.", "error") end
 
                 local blip_data = nil
@@ -932,20 +906,19 @@ AddEventHandler("forge-crafting:CreateMenu", function()
                                 jobenable = jobRequire,
                                 blipenable = blipRequire
                             }
-                            TriggerServerEvent("forge-crafting:CreateWorkShop", newData)
+                            if not admin.write("forge-crafting:CreateWorkShop", newData) then return end
                             notify(locales.main_title or "Crafting", locales.success_created or "Bancada criada com sucesso!", "success")
-                            Wait(100)
-                            TriggerServerEvent("forge-crafting:Update")
-                            TriggerEvent('forge-crafting:EditMenu')
+                            if not admin.hosted() then Wait(100) end
+                            admin.open('forge-crafting:EditMenu')
                         else
-                            TriggerEvent('forge-crafting:EditMenu')
+                            admin.open('forge-crafting:EditMenu')
                         end
                     end)
                 end
 
                 local function handleBlipAndPlace()
                     if blipRequire then
-                        local blip = pr_lib.inputDialog(locales.blip_creation or "Criar Blip", {
+                        local blip = admin.inputDialog(locales.blip_creation or "Criar Blip", {
                             { type = 'number', label = locales.blip_sprite or "Ícone (Sprite)", required = true, max = 883, min = 0, default = 566 },
                             { type = 'number', label = locales.blip_colour or "Cor do Blip", required = true, max = 85, min = 0, default = 0 },
                             { type = 'input', label = locales.blip_scale or "Escala", required = true, default = "0.7" },
@@ -1094,7 +1067,7 @@ local function formatColorWithAlpha(colorVal, alphaPercent)
 end
 
 function OpenThemeCustomizationMenu()
-    pr_lib.callback.trigger('forge-crafting:getStandbyConfig', function(cfg)
+    admin.call('forge-crafting:getStandbyConfig', function(cfg)
         cfg = cfg or {}
         local themeOptions = {
             {
@@ -1109,7 +1082,7 @@ function OpenThemeCustomizationMenu()
                     local titleHex = parseColorAndAlpha(cfg.standby_title_color, "#f8fafc", 100)
                     local subtitleHex = parseColorAndAlpha(cfg.standby_subtitle_color, "#38bdf8", 100)
 
-                    local d = pr_lib.inputDialog("Personalizar Modo Repouso (Standby)", {
+                    local d = admin.inputDialog("Personalizar Modo Repouso (Standby)", {
                         { type = 'input', label = "URL da Logo", default = cfg.logo or 'https://i.ibb.co/sphpgQs6/forge-flame.png', required = true, icon = 'link' },
                         { type = 'input', label = "Título Principal", default = cfg.title or 'FORGE CRAFTING', required = false, icon = 'heading' },
                         { type = 'input', label = "Subtítulo / Rodapé", default = cfg.subtitle or 'BANCADA DE TRABALHO', required = false, icon = 'subscript' },
@@ -1133,8 +1106,8 @@ function OpenThemeCustomizationMenu()
                     cfg.standby_border_color = formatColorWithAlpha(d[9], d[10])
                     cfg.standby_title_color = tostring(d[11] or titleHex)
                     cfg.standby_subtitle_color = tostring(d[12] or subtitleHex)
-                    TriggerServerEvent('forge-crafting:UpdateStandbyConfig', cfg)
-                    Wait(150)
+                    if not admin.write('forge-crafting:UpdateStandbyConfig', cfg) then return end
+                    if not admin.hosted() then Wait(150) end
                     OpenThemeCustomizationMenu()
                 end
             },
@@ -1148,7 +1121,7 @@ function OpenThemeCustomizationMenu()
                     local borderHex, borderAlpha = parseColorAndAlpha(cfg.bench_border_color, "#ffffff", 12)
                     local neonHex, neonAlpha = parseColorAndAlpha(cfg.bench_neon_color, "#38bdf8", 100)
 
-                    local d = pr_lib.inputDialog("Fundo e Moldura da Bancada", {
+                    local d = admin.inputDialog("Fundo e Moldura da Bancada", {
                         { type = 'color', label = "Cor de Fundo da Janela", default = bgHex, format = 'hex' },
                         { type = 'slider', label = "Opacidade do Fundo (%)", default = bgAlpha, min = 0, max = 100, step = 1, description = "0 = Fundo 100% Transparente, 100 = Opaco" },
                         { type = 'input', label = "URL de Imagem de Fundo (opcional)", default = cfg.bench_bg_image or '', required = false, icon = 'image' },
@@ -1162,8 +1135,8 @@ function OpenThemeCustomizationMenu()
                     cfg.bench_bg_image = d[3] or ''
                     cfg.bench_border_color = formatColorWithAlpha(d[4], d[5])
                     cfg.bench_neon_color = formatColorWithAlpha(d[6], d[7])
-                    TriggerServerEvent('forge-crafting:UpdateStandbyConfig', cfg)
-                    Wait(150)
+                    if not admin.write('forge-crafting:UpdateStandbyConfig', cfg) then return end
+                    if not admin.hosted() then Wait(150) end
                     OpenThemeCustomizationMenu()
                 end
             },
@@ -1181,7 +1154,7 @@ function OpenThemeCustomizationMenu()
                     local searchBorderHex, searchBorderAlpha = parseColorAndAlpha(cfg.search_border, "#ffffff", 8)
                     local searchTextColorHex = parseColorAndAlpha(cfg.search_text_color, "#f1f5f9", 100)
 
-                    local d = pr_lib.inputDialog("Cabeçalho, Nível e Busca", {
+                    local d = admin.inputDialog("Cabeçalho, Nível e Busca", {
                         { type = 'color', label = "Cor do Título da Bancada", default = titleHex, format = 'hex' },
                         { type = 'color', label = "Cor do Subtítulo", default = subtitleHex, format = 'hex' },
                         { type = 'color', label = "Fundo do Badge de Nível/Maestria", default = badgeBgHex, format = 'hex' },
@@ -1201,8 +1174,8 @@ function OpenThemeCustomizationMenu()
                     cfg.search_bg = formatColorWithAlpha(d[6], d[7])
                     cfg.search_border = formatColorWithAlpha(d[8], d[9])
                     cfg.search_text_color = tostring(d[10] or searchTextColorHex)
-                    TriggerServerEvent('forge-crafting:UpdateStandbyConfig', cfg)
-                    Wait(150)
+                    if not admin.write('forge-crafting:UpdateStandbyConfig', cfg) then return end
+                    if not admin.hosted() then Wait(150) end
                     OpenThemeCustomizationMenu()
                 end
             },
@@ -1218,7 +1191,7 @@ function OpenThemeCustomizationMenu()
                     local activeBorderHex, activeBorderAlpha = parseColorAndAlpha(cfg.recipe_card_active_border, "#3b82f6", 100)
                     local activeGlowHex, activeGlowAlpha = parseColorAndAlpha(cfg.recipe_card_active_glow, "#3b82f6", 25)
 
-                    local d = pr_lib.inputDialog("Cards de Receitas", {
+                    local d = admin.inputDialog("Cards de Receitas", {
                         { type = 'color', label = "Fundo dos Cards de Receitas", default = cardBgHex, format = 'hex' },
                         { type = 'slider', label = "Opacidade Fundo dos Cards (%)", default = cardBgAlpha, min = 0, max = 100, step = 1 },
                         { type = 'color', label = "Borda dos Cards de Receitas", default = cardBorderHex, format = 'hex' },
@@ -1236,8 +1209,8 @@ function OpenThemeCustomizationMenu()
                     cfg.recipe_card_active_bg = formatColorWithAlpha(d[5], d[6])
                     cfg.recipe_card_active_border = formatColorWithAlpha(d[7], d[8])
                     cfg.recipe_card_active_glow = formatColorWithAlpha(d[9], d[10])
-                    TriggerServerEvent('forge-crafting:UpdateStandbyConfig', cfg)
-                    Wait(150)
+                    if not admin.write('forge-crafting:UpdateStandbyConfig', cfg) then return end
+                    if not admin.hosted() then Wait(150) end
                     OpenThemeCustomizationMenu()
                 end
             },
@@ -1252,7 +1225,7 @@ function OpenThemeCustomizationMenu()
                     local btnGlowHex, btnGlowAlpha = parseColorAndAlpha(cfg.craft_btn_glow, "#2563eb", 35)
                     local btnTextHex = parseColorAndAlpha(cfg.craft_btn_text, "#ffffff", 100)
 
-                    local d = pr_lib.inputDialog("Botão Fabricar Item", {
+                    local d = admin.inputDialog("Botão Fabricar Item", {
                         { type = 'color', label = "Cor Principal do Botão", default = btnBgHex, format = 'hex' },
                         { type = 'slider', label = "Opacidade do Botão (%)", default = btnBgAlpha, min = 0, max = 100, step = 1 },
                         { type = 'color', label = "Cor no Hover (Mouse sobre o Botão)", default = btnHoverHex, format = 'hex' },
@@ -1266,8 +1239,8 @@ function OpenThemeCustomizationMenu()
                     cfg.craft_btn_hover = formatColorWithAlpha(d[3], d[4])
                     cfg.craft_btn_glow = formatColorWithAlpha(d[5], d[6])
                     cfg.craft_btn_text = tostring(d[7] or btnTextHex)
-                    TriggerServerEvent('forge-crafting:UpdateStandbyConfig', cfg)
-                    Wait(150)
+                    if not admin.write('forge-crafting:UpdateStandbyConfig', cfg) then return end
+                    if not admin.hosted() then Wait(150) end
                     OpenThemeCustomizationMenu()
                 end
             },
@@ -1286,7 +1259,7 @@ function OpenThemeCustomizationMenu()
                     local detailBorderHex, detailBorderAlpha = parseColorAndAlpha(cfg.detail_card_border, "#ffffff", 8)
                     local detailXpHex = parseColorAndAlpha(cfg.detail_xp_color, "#38bdf8", 100)
 
-                    local d = pr_lib.inputDialog("Materiais e Detalhes", {
+                    local d = admin.inputDialog("Materiais e Detalhes", {
                         { type = 'color', label = "Fundo dos Cards de Insumos", default = matCardBgHex, format = 'hex' },
                         { type = 'slider', label = "Opacidade Insumos (%)", default = matCardBgAlpha, min = 0, max = 100, step = 1 },
                         { type = 'color', label = "Borda - Material Suficiente", default = matSufBorderHex, format = 'hex' },
@@ -1310,8 +1283,8 @@ function OpenThemeCustomizationMenu()
                     cfg.detail_card_bg = formatColorWithAlpha(d[9], d[10])
                     cfg.detail_card_border = formatColorWithAlpha(d[11], d[12])
                     cfg.detail_xp_color = tostring(d[13] or detailXpHex)
-                    TriggerServerEvent('forge-crafting:UpdateStandbyConfig', cfg)
-                    Wait(150)
+                    if not admin.write('forge-crafting:UpdateStandbyConfig', cfg) then return end
+                    if not admin.hosted() then Wait(150) end
                     OpenThemeCustomizationMenu()
                 end
             },
@@ -1326,7 +1299,7 @@ function OpenThemeCustomizationMenu()
                     local headHex = parseColorAndAlpha(cfg.text_headings, "#020617", 100)
                     local calloutHex = parseColorAndAlpha(cfg.text_callout, "#0f172a", 100)
 
-                    local d = pr_lib.inputDialog("Cores dos Textos da Interface", {
+                    local d = admin.inputDialog("Cores dos Textos da Interface", {
                         { type = 'color', label = "Cor Principal dos Textos (Nomes de Itens, Abas)", default = primHex, format = 'hex' },
                         { type = 'color', label = "Cor dos Títulos de Seções e Cabeçalhos", default = headHex, format = 'hex' },
                         { type = 'color', label = "Cor Secundária / Metadados (Tempo, Serial, Contadores)", default = secHex, format = 'hex' },
@@ -1337,8 +1310,8 @@ function OpenThemeCustomizationMenu()
                     cfg.text_headings = tostring(d[2] or headHex)
                     cfg.text_secondary = tostring(d[3] or secHex)
                     cfg.text_callout = tostring(d[4] or calloutHex)
-                    TriggerServerEvent('forge-crafting:UpdateStandbyConfig', cfg)
-                    Wait(150)
+                    if not admin.write('forge-crafting:UpdateStandbyConfig', cfg) then return end
+                    if not admin.hosted() then Wait(150) end
                     OpenThemeCustomizationMenu()
                 end
             },
@@ -1347,7 +1320,7 @@ function OpenThemeCustomizationMenu()
                 icon = "rotate-left",
                 description = "Restaura todas as cores, neon e estilos para o padrão moderno de fábrica.",
                 onSelect = function()
-                    local alert = pr_lib.alertDialog({
+                    local alert = admin.alertDialog({
                         header = "Restaurar Padrão",
                         content = "Deseja restaurar todas as cores e estilos visuais da bancada para o padrão?",
                         centered = true,
@@ -1399,8 +1372,8 @@ function OpenThemeCustomizationMenu()
                             text_headings = "#020617",
                             text_callout = "#0f172a"
                         }
-                        TriggerServerEvent('forge-crafting:UpdateStandbyConfig', defaultData)
-                        Wait(150)
+                        if not admin.write('forge-crafting:UpdateStandbyConfig', defaultData) then return end
+                        if not admin.hosted() then Wait(150) end
                         OpenThemeCustomizationMenu()
                     else
                         OpenThemeCustomizationMenu()
@@ -1409,13 +1382,13 @@ function OpenThemeCustomizationMenu()
             }
         }
 
-        pr_lib.RegisterContext({
+        admin.registerContext({
             id = 'theme_customization_menu',
             menu = 'crafting_list',
             title = "Personalizar Cores e Visual",
             options = themeOptions
         })
-        pr_lib.showContext('theme_customization_menu')
+        admin.showContext('theme_customization_menu')
     end)
 end
 
@@ -1450,10 +1423,10 @@ end)
 -- =====================================================
 
 function OpenRecipeCatalogMenu()
-    pr_lib.callback.trigger('forge-crafting:PermisionCheck', function(hasPerm)
+    admin.call('forge-crafting:PermisionCheck', function(hasPerm)
         if not hasPerm then return end
 
-        pr_lib.callback.trigger('forge-crafting:getRecipeCatalog', function(catalog)
+        admin.call('forge-crafting:getRecipeCatalog', function(catalog)
             catalog = catalog or {}
             local catMap = {}
             for _, r in ipairs(catalog) do
@@ -1470,7 +1443,7 @@ function OpenRecipeCatalogMenu()
                     arrow = true,
                     onSelect = function()
                         local baseItems = GetBaseItems()
-                        local input = pr_lib.inputDialog("Nova Receita no Catálogo", {
+                        local input = admin.inputDialog("Nova Receita no Catálogo", {
                             { type = 'select', label = "Item Gerado (ID)", description = "Selecione o item a ser fabricado", options = baseItems, required = true, searchable = true, icon = "cube" },
                             { type = 'input', label = "Nome / Rótulo do Item", placeholder = "Ex: Bateria de Lítio", required = true, icon = "signature" },
                             { type = 'input', label = "Categoria", placeholder = "Ex: Peças, Armas, Ferramentas", default = "Geral", required = true, icon = "folder" },
@@ -1502,13 +1475,13 @@ function OpenRecipeCatalogMenu()
                             xp = input[10] and tonumber(input[10]) or 10,
                         }
 
-                        pr_lib.callback.trigger('forge-crafting:saveRecipeToCatalog', function(ok, msg)
+                        admin.call('forge-crafting:saveRecipeToCatalog', function(ok, msg)
                             if ok then
                                 notify(locales.main_title or "Crafting", msg or "Receita salva no catálogo!", "success")
                             else
                                 notify(locales.main_title or "Crafting", msg or "Erro ao salvar receita.", "error")
                             end
-                            Wait(150)
+                            if not admin.hosted() then Wait(150) end
                             OpenRecipeCatalogMenu()
                         end, recData)
                     end
@@ -1519,14 +1492,14 @@ function OpenRecipeCatalogMenu()
                     description = "Importa ou atualiza todas as receitas padrão definidas nos arquivos shared/receita_nova e shared/receita_tuning.",
                     arrow = true,
                     onSelect = function()
-                        local confirm = pr_lib.alertDialog({
+                        local confirm = admin.alertDialog({
                             header = "Importar Receitas Padrão",
                             content = "Deseja importar todas as receitas de peças e tuning para o catálogo global? Receitas existentes serão atualizadas.",
                             centered = true,
                             cancel = true
                         })
                         if confirm == "confirm" then
-                            pr_lib.callback.trigger('forge-crafting:importSharedRecipesToCatalog', function(ok, count)
+                            admin.call('forge-crafting:importSharedRecipesToCatalog', function(ok, count)
                                 Wait(200)
                                 OpenRecipeCatalogMenu()
                             end)
@@ -1557,13 +1530,13 @@ function OpenRecipeCatalogMenu()
                 }
             end
 
-            pr_lib.RegisterContext({
+            admin.registerContext({
                 id = 'forge_recipe_catalog_main',
                 menu = 'crafting_list',
                 title = "Catálogo Global de Receitas (" .. #catalog .. " total)",
                 options = menuOptions
             })
-            pr_lib.showContext('forge_recipe_catalog_main')
+            admin.showContext('forge_recipe_catalog_main')
         end)
     end)
 end
@@ -1590,13 +1563,13 @@ function OpenCatalogCategoryList(categoryName, recipes)
         }
     end
 
-    pr_lib.RegisterContext({
+    admin.registerContext({
         id = 'forge_recipe_catalog_cat_' .. categoryName:gsub("%s+", "_"),
         menu = 'forge_recipe_catalog_main',
         title = "Receitas: " .. categoryName,
         options = options
     })
-    pr_lib.showContext('forge_recipe_catalog_cat_' .. categoryName:gsub("%s+", "_"))
+    admin.showContext('forge_recipe_catalog_cat_' .. categoryName:gsub("%s+", "_"))
 end
 
 function OpenCatalogRecipeDetails(rec, returnCategory, categoryRecipes)
@@ -1622,7 +1595,7 @@ function OpenCatalogRecipeDetails(rec, returnCategory, categoryRecipes)
             description = "Altere o rótulo, categoria, quantidade, tempo, nível e XP.",
             arrow = true,
             onSelect = function()
-                local edit = pr_lib.inputDialog("Editar Receita: " .. (rec.item_label or rec.item), {
+                local edit = admin.inputDialog("Editar Receita: " .. (rec.item_label or rec.item), {
                     { type = 'input', label = "Nome / Rótulo do Item", default = rec.item_label or rec.item, required = true, icon = "signature" },
                     { type = 'input', label = "Categoria", default = rec.category or "Geral", required = true, icon = "folder" },
                     { type = 'number', label = "Quantidade Produzida", default = rec.amount or 1, min = 1, required = true, icon = "hashtag" },
@@ -1639,11 +1612,11 @@ function OpenCatalogRecipeDetails(rec, returnCategory, categoryRecipes)
                 rec.level = tonumber(edit[5]) or 0
                 rec.xp = tonumber(edit[6]) or 10
 
-                pr_lib.callback.trigger('forge-crafting:saveRecipeToCatalog', function(ok, msg)
+                admin.call('forge-crafting:saveRecipeToCatalog', function(ok, msg)
                     if ok then
                         notify(locales.main_title or "Crafting", "Receita atualizada no catálogo!", "success")
                     end
-                    Wait(150)
+                    if not admin.hosted() then Wait(150) end
                     OpenRecipeCatalogMenu()
                 end, rec)
             end
@@ -1654,7 +1627,7 @@ function OpenCatalogRecipeDetails(rec, returnCategory, categoryRecipes)
             description = "Recrie a lista de ingredientes necessários.",
             arrow = true,
             onSelect = function()
-                local numInput = pr_lib.inputDialog("Ingredientes da Receita", {
+                local numInput = admin.inputDialog("Ingredientes da Receita", {
                     { type = 'number', label = "Quantidade de Ingredientes Distintos", default = #(rec.recipe or {}) > 0 and #(rec.recipe or {}) or 1, min = 1, required = true }
                 })
                 if not numInput then return OpenCatalogRecipeDetails(rec, returnCategory, categoryRecipes) end
@@ -1663,11 +1636,11 @@ function OpenCatalogRecipeDetails(rec, returnCategory, categoryRecipes)
                 if not newRecipeTable then return OpenCatalogRecipeDetails(rec, returnCategory, categoryRecipes) end
 
                 rec.recipe = newRecipeTable
-                pr_lib.callback.trigger('forge-crafting:saveRecipeToCatalog', function(ok, msg)
+                admin.call('forge-crafting:saveRecipeToCatalog', function(ok, msg)
                     if ok then
                         notify(locales.main_title or "Crafting", "Ingredientes atualizados!", "success")
                     end
-                    Wait(150)
+                    if not admin.hosted() then Wait(150) end
                     OpenCatalogRecipeDetails(rec, returnCategory, categoryRecipes)
                 end, rec)
             end
@@ -1678,16 +1651,16 @@ function OpenCatalogRecipeDetails(rec, returnCategory, categoryRecipes)
             description = "Remove permanentemente esta receita do catálogo global.",
             arrow = true,
             onSelect = function()
-                local confirm = pr_lib.alertDialog({
+                local confirm = admin.alertDialog({
                     header = "Excluir Receita",
                     content = string.format("Tem certeza que deseja excluir a receita '%s' do catálogo global?", rec.item_label or rec.item),
                     centered = true,
                     cancel = true
                 })
                 if confirm == "confirm" then
-                    pr_lib.callback.trigger('forge-crafting:deleteRecipeFromCatalog', function(ok, msg)
+                    admin.call('forge-crafting:deleteRecipeFromCatalog', function(ok, msg)
                         notify(locales.main_title or "Crafting", msg or "Receita removida.", "success")
-                        Wait(150)
+                        if not admin.hosted() then Wait(150) end
                         OpenRecipeCatalogMenu()
                     end, rec.item)
                 else
@@ -1697,15 +1670,15 @@ function OpenCatalogRecipeDetails(rec, returnCategory, categoryRecipes)
         }
     }
 
-    pr_lib.RegisterContext({
+    admin.registerContext({
         id = 'forge_recipe_catalog_detail_' .. tostring(rec.id or rec.item),
         menu = 'forge_recipe_catalog_cat_' .. returnCategory:gsub("%s+", "_"),
         title = rec.item_label or rec.item,
         options = detailsOptions
     })
-    pr_lib.showContext('forge_recipe_catalog_detail_' .. tostring(rec.id or rec.item))
+    admin.showContext('forge_recipe_catalog_detail_' .. tostring(rec.id or rec.item))
 end
 
-RegisterNetEvent('forge-crafting:RecipeCatalogMenu', function()
+admin.bindMenu('forge-crafting:RecipeCatalogMenu', function()
     OpenRecipeCatalogMenu()
 end)

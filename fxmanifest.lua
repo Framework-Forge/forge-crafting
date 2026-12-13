@@ -17,6 +17,7 @@ shared_scripts {
 
 client_scripts {
     'cl_dui.lua',
+    'cl_admin.lua',
     'cl_benchtool.lua',
     'client.lua',
     'cl_utils.lua',
@@ -25,6 +26,7 @@ client_scripts {
 server_scripts {
     'sv_db.lua',
     'sv_utils.lua',
+    'server/boss_plugin.lua',
 }
 
 ui_page 'html/index.html'
@@ -37,6 +39,6 @@ files {
     'data/standby_config.json',
 }
 
-version '1.0.2'
+version '1.0.3'
 
 server_script 'server/version.lua'

@@ -270,43 +270,120 @@ local function isPlayerAuthorizedForBench(source, bench)
     return true, nil
 end
 
+ForgeCraftingAdminAces = {
+    'forge-core.admin', 'admin', 'crafting',
+    'command.' .. tostring(Config.CreateTableCommand or 'create'),
+    'command.' .. tostring(Config.EditMenuCommand or 'edit'),
+}
+
 local function isPlayerAdmin(source)
-    if not source or source == 0 then return true end
-    if IsPlayerAceAllowed(source, 'admin') then return true end
-    if IsPlayerAceAllowed(source, 'crafting') then return true end
-    if IsPlayerAceAllowed(source, 'command.' .. tostring(Config.CreateTableCommand or "create")) then return true end
-    if IsPlayerAceAllowed(source, 'command.' .. tostring(Config.EditMenuCommand or "edit")) then return true end
+    if source == 0 then return true end
+    if type(source) ~= 'number' or source < 1 then return false end
+    for _, ace in ipairs(ForgeCraftingAdminAces) do
+        if IsPlayerAceAllowed(source, ace) then return true end
+    end
     return false
 end
 
-local function registerServerAdminCommand(cmd, eventName)
-    if not cmd or cmd == "" then return end
-    RegisterCommand(cmd, function(source, args)
-        if isPlayerAdmin(source) then
-            if source > 0 then
-                TriggerClientEvent(eventName, source)
-            else
-                print("[forge-crafting] Comandos administrativos de interface devem ser executados no jogo por um jogador.")
-            end
+local registeredCommands = {}
+local function registerServerAdminCommand(cmd, eventName, help)
+    if not cmd or cmd == '' or registeredCommands[cmd] then return end
+    registeredCommands[cmd] = true
+    pr_lib.addCommand(cmd, {
+        help = help,
+        canAccess = isPlayerAdmin,
+        suggestionAccess = isPlayerAdmin,
+    }, function(source)
+        if source == 0 then
+            print('[forge-crafting] Abra o menu administrativo dentro do jogo.')
+        elseif isPlayerAdmin(source) then
+            TriggerClientEvent('forge-crafting:' .. eventName, source)
         else
-            serverNotification(source, locales.main_title or "Crafting", locales.insufficient_permission or "Você não possui permissão para usar esta função.", "error")
+            serverNotification(source, locales.main_title, locales.insufficient_permission, 'error')
         end
-    end, false)
+    end)
 end
 
-registerServerAdminCommand(Config.CreateTableCommand, "forge-crafting:CreateMenu")
-registerServerAdminCommand(Config.EditMenuCommand, "forge-crafting:EditMenu")
-registerServerAdminCommand("benchmodels", "forge-crafting:BenchModelsMenu")
-registerServerAdminCommand("receitas", "forge-crafting:RecipeCatalogMenu")
-registerServerAdminCommand("recipecatalog", "forge-crafting:RecipeCatalogMenu")
-
-if Config.Pfx and Config.Pfx ~= "" then
-    registerServerAdminCommand(Config.Pfx .. Config.CreateTableCommand, "forge-crafting:CreateMenu")
-    registerServerAdminCommand(Config.Pfx .. Config.EditMenuCommand, "forge-crafting:EditMenu")
-    registerServerAdminCommand(Config.Pfx .. "benchmodels", "forge-crafting:BenchModelsMenu")
-    registerServerAdminCommand(Config.Pfx .. "receitas", "forge-crafting:RecipeCatalogMenu")
-    registerServerAdminCommand(Config.Pfx .. "recipecatalog", "forge-crafting:RecipeCatalogMenu")
+registerServerAdminCommand(Config.AdminCommand, 'EditMenu', 'Abre a administração do Forge Crafting')
+for _, entry in ipairs({
+    { Config.CreateTableCommand, 'CreateMenu', 'Cria uma bancada do Crafting' },
+    { Config.EditMenuCommand, 'EditMenu', 'Gerencia as bancadas do Crafting' },
+    { 'benchmodels', 'BenchModelsMenu', 'Gerencia os modelos de bancada' },
+    { 'receitas', 'RecipeCatalogMenu', 'Abre o catálogo de receitas' },
+    { 'recipecatalog', 'RecipeCatalogMenu', 'Abre o catálogo de receitas' },
+}) do
+    local cmd, event, help = table.unpack(entry, 1, 3)
+    registerServerAdminCommand(cmd, event, help)
+    if cmd and cmd ~= '' and Config.Pfx and Config.Pfx ~= '' then
+        registerServerAdminCommand(Config.Pfx .. cmd, event, help)
+    end
 end
+for _, cmd in ipairs({ 'createbench', 'benchtool', 'calibratedui' }) do
+    registerServerAdminCommand(cmd, 'BenchToolMenu', 'Abre o calibrador 3D de bancada')
+end
+
+local function refreshSuggestions(player)
+    if not player or player <= 0 then return end
+    if isPlayerAdmin(player) then
+        pr_lib.addCommand.sendSuggestions(player)
+    else
+        for cmd in pairs(registeredCommands) do
+            TriggerClientEvent('chat:removeSuggestion', player, '/' .. cmd)
+        end
+    end
+end
+
+RegisterNetEvent('chat:init', function()
+    local player = tonumber(source)
+    SetTimeout(0, function() refreshSuggestions(player) end)
+end)
+AddEventHandler('onServerResourceStart', function(name)
+    if name ~= GetCurrentResourceName() then return end
+    for _, player in ipairs(GetPlayers()) do refreshSuggestions(tonumber(player)) end
+end)
+
+local adminActions = {}
+
+local function registerAdminCallback(name, handler, auditLabel)
+    adminActions[name] = { run = handler, auditLabel = auditLabel }
+    if not auditLabel then return pr_lib.callback.register(name, handler) end
+
+    pr_lib.callback.register(name, function(src, ...)
+        if not isPlayerAdmin(src) then return false, 'Sem permissão.' end
+        return handler(src, ...)
+    end)
+end
+
+local function registerAdminEvent(name, handler, auditLabel)
+    adminActions[name] = { run = handler, auditLabel = auditLabel }
+    RegisterNetEvent(name, function(...)
+        local src = source
+        if not isPlayerAdmin(src) then return end
+        local ok, reason = handler(src, ...)
+        if ok ~= true then
+            serverNotification(src, locales.main_title, reason or 'Não foi possível salvar a alteração.', 'error')
+        end
+    end)
+end
+
+pr_lib.callback.register('forge-crafting:bossAdmin', function(src, token, name, ...)
+    local checked, authorized = pcall(function()
+        return exports['forge-boss']:CheckContextSession(src, 'forge-crafting', token)
+    end)
+    if not checked or authorized ~= true then return false, 'Sem permissão para gerenciar o Crafting.' end
+    local action = adminActions[name]
+    if not action then return false, 'Ação indisponível.' end
+    local result = table.pack(action.run(src, ...))
+    if result[1] == true and action.auditLabel then
+        local ok, recorded = pcall(function()
+            return exports['forge-boss']:RecordContextMutation(src, 'forge-crafting', action.auditLabel)
+        end)
+        if not ok or not recorded then
+            print(('[forge-crafting] Falha ao registrar ação no Boss (ID %d) · %s'):format(src, action.auditLabel))
+        end
+    end
+    return table.unpack(result, 1, result.n)
+end)
 
 pr_lib.callback.register('forge-crafting:PermisionCheck', function(source)
     if isPlayerAdmin(source) then
@@ -316,6 +393,7 @@ pr_lib.callback.register('forge-crafting:PermisionCheck', function(source)
         return false
     end
 end)
+adminActions['forge-crafting:PermisionCheck'] = { run = function() return true end }
 
 -- =====================================================
 --  Configuração Persistente da Tela de Repouso e Tema Visual (JSON)
@@ -402,40 +480,33 @@ CreateThread(function()
     loadStandbyConfig()
 end)
 
-pr_lib.callback.register('forge-crafting:getStandbyConfig', function(source)
+registerAdminCallback('forge-crafting:getStandbyConfig', function(source)
     if not CurrentThemeConfig or not next(CurrentThemeConfig) then
         loadStandbyConfig()
     end
     return CurrentThemeConfig
 end)
 
-RegisterNetEvent('forge-crafting:UpdateStandbyConfig', function(newConfig)
-    local src = source
-    if not isPlayerAdmin(src) then
-        serverNotification(src, locales.main_title, locales.insufficient_permission or "Sem permissão.", "error")
-        return
-    end
+registerAdminEvent('forge-crafting:UpdateStandbyConfig', function(src, newConfig)
+    if type(newConfig) ~= "table" then return false, "Configuração inválida." end
 
-    if type(newConfig) ~= "table" then return end
+    local candidate = {}
+    for k, v in pairs(CurrentThemeConfig) do candidate[k] = v end
+    for k, v in pairs(newConfig) do candidate[k] = v end
 
-    for k, v in pairs(newConfig) do
-        CurrentThemeConfig[k] = v
-    end
+    local saved = SaveResourceFile(GetCurrentResourceName(), STANDBY_CONFIG_FILE, json.encode(candidate, { indent = true }), -1)
+    if not saved then return false, "Erro ao salvar o visual da bancada." end
 
-    Config.StandbyLogo = CurrentThemeConfig.logo or Config.StandbyLogo
-    Config.StandbyTitle = CurrentThemeConfig.title or Config.StandbyTitle
-    Config.StandbySubtitle = CurrentThemeConfig.subtitle or Config.StandbySubtitle
+    CurrentThemeConfig = candidate
+    Config.StandbyLogo = candidate.logo or Config.StandbyLogo
+    Config.StandbyTitle = candidate.title or Config.StandbyTitle
+    Config.StandbySubtitle = candidate.subtitle or Config.StandbySubtitle
+    serverNotification(src, locales.main_title, "Configurações visuais salvas com sucesso!", "success")
+    TriggerClientEvent('forge-crafting:SyncStandbyConfig', -1, CurrentThemeConfig)
+    return true
+end, 'Visual da bancada atualizado')
 
-    local saved = SaveResourceFile(GetCurrentResourceName(), STANDBY_CONFIG_FILE, json.encode(CurrentThemeConfig, { indent = true }), -1)
-    if saved then
-        serverNotification(src, locales.main_title, "Configurações visuais salvas com sucesso!", "success")
-        TriggerClientEvent('forge-crafting:SyncStandbyConfig', -1, CurrentThemeConfig)
-    else
-        serverNotification(src, locales.main_title, "Erro ao salvar arquivo JSON de configuração.", "error")
-    end
-end)
-
-pr_lib.callback.register('forge-crafting:fetchJobs', function(source)
+registerAdminCallback('forge-crafting:fetchJobs', function(source)
     local options = {}
 
     local jobs = pr_lib.framework.GetFrameworkJobs and pr_lib.framework.GetFrameworkJobs() or {}
@@ -457,7 +528,7 @@ pr_lib.callback.register('forge-crafting:fetchJobs', function(source)
     return options
 end)
 
-pr_lib.callback.register('forge-crafting:fetchFrameworkAuthList', function(source)
+registerAdminCallback('forge-crafting:fetchFrameworkAuthList', function(source)
     local jobList = {}
     local gangList = {}
 
@@ -501,7 +572,8 @@ pr_lib.callback.register('forge-crafting:fetchFrameworkAuthList', function(sourc
     }
 end)
 
-RegisterNetEvent('forge-crafting:CreateWorkShop', function(data)
+registerAdminEvent('forge-crafting:CreateWorkShop', function(src, data)
+    if type(data) ~= "table" or not data.propcoords or type(data.craft_name) ~= "string" then return false end
     local modelSlug = data.model_slug or 'default'
     local crafting = {
         model = data.prop,
@@ -512,7 +584,7 @@ RegisterNetEvent('forge-crafting:CreateWorkShop', function(data)
         jobenable = data.jobenable
     }
 
-    pr_lib.db.insert(
+    local saved = pr_lib.db.insert(
         'INSERT INTO `forge-crafting` (craft_name, crafting, blipdata, jobs, model_slug) VALUES (?, ?, ?, ?, ?)',
         {
             data.craft_name,
@@ -522,9 +594,11 @@ RegisterNetEvent('forge-crafting:CreateWorkShop', function(data)
             modelSlug
         }
     )
+    if not saved then return false end
 
     TriggerEvent("forge-crafting:Update")
-end)
+    return true
+end, 'Bancada criada')
 
 local function safeJsonDecode(val, fallback)
     if val == nil then return fallback end
@@ -536,7 +610,7 @@ local function safeJsonDecode(val, fallback)
     return fallback
 end
 
-pr_lib.callback.register('forge-crafting:getBenchModels', function(source)
+registerAdminCallback('forge-crafting:getBenchModels', function(source)
     local rows = pr_lib.db.query('SELECT * FROM `forge-crafting-bench-models` ORDER BY id ASC', {})
     if not rows then return {} end
 
@@ -560,9 +634,8 @@ pr_lib.callback.register('forge-crafting:getBenchModels', function(source)
     return models
 end)
 
-pr_lib.callback.register('forge-crafting:saveBenchModel', function(source, modelData)
-    if not isPlayerAdmin(source) then return false, "Sem permissão." end
-    if not modelData or not modelData.slug or not modelData.model then return false, "Dados inválidos." end
+registerAdminCallback('forge-crafting:saveBenchModel', function(source, modelData)
+    if type(modelData) ~= "table" or not modelData.slug or not modelData.model then return false, "Dados inválidos." end
 
     local centerJson = type(modelData.center_offset) == "table" and json.encode(modelData.center_offset) or modelData.center_offset
     local animJson = type(modelData.anim_offset) == "table" and json.encode(modelData.anim_offset) or modelData.anim_offset
@@ -570,8 +643,9 @@ pr_lib.callback.register('forge-crafting:saveBenchModel', function(source, model
     local weaponJson = type(modelData.weapon_offset) == "table" and json.encode(modelData.weapon_offset) or modelData.weapon_offset
 
     local existing = pr_lib.db.single('SELECT id FROM `forge-crafting-bench-models` WHERE slug = ?', { modelData.slug })
+    local saved
     if existing then
-        pr_lib.db.execute([[
+        saved = pr_lib.db.execute([[
             UPDATE `forge-crafting-bench-models`
             SET label = ?, model = ?, center_offset = ?, scale = ?, anim_dict = ?, anim_name = ?, anim_offset = ?, cam_offset = ?, weapon_offset = ?
             WHERE slug = ?
@@ -588,7 +662,7 @@ pr_lib.callback.register('forge-crafting:saveBenchModel', function(source, model
             modelData.slug
         })
     else
-        pr_lib.db.insert([[
+        saved = pr_lib.db.insert([[
             INSERT INTO `forge-crafting-bench-models`
             (slug, label, model, center_offset, scale, anim_dict, anim_name, anim_offset, cam_offset, weapon_offset)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -606,25 +680,27 @@ pr_lib.callback.register('forge-crafting:saveBenchModel', function(source, model
         })
     end
 
+    if not saved then return false, "Falha ao gravar no banco." end
+
     TriggerEvent("forge-crafting:Update")
     return true
-end)
+end, 'Modelo de bancada salvo')
 
-pr_lib.callback.register('forge-crafting:deleteBenchModel', function(source, slug)
-    if not isPlayerAdmin(source) then return false, "Sem permissão." end
+registerAdminCallback('forge-crafting:deleteBenchModel', function(source, slug)
     if slug == 'default' then return false, "O modelo padrão não pode ser excluído." end
 
-    pr_lib.db.execute('DELETE FROM `forge-crafting-bench-models` WHERE slug = ?', { slug })
+    local saved = pr_lib.db.execute('DELETE FROM `forge-crafting-bench-models` WHERE slug = ?', { slug })
+    if not saved then return false, "Falha ao gravar no banco." end
     TriggerEvent("forge-crafting:Update")
     return true
-end)
+end, 'Modelo de bancada excluído')
 
-pr_lib.callback.register('forge-crafting:TableExist', function(source, name)
+registerAdminCallback('forge-crafting:TableExist', function(source, name)
     local result = pr_lib.db.single('SELECT craft_id FROM `forge-crafting` WHERE craft_name = ?', { name })
     return result ~= nil
 end)
 
-pr_lib.callback.register("forge-crafting:GetList", function(source)
+registerAdminCallback("forge-crafting:GetList", function(source)
     local result = pr_lib.db.query('SELECT * FROM `forge-crafting`', {})
     if not result then return false end
 
@@ -644,7 +720,7 @@ pr_lib.callback.register("forge-crafting:GetList", function(source)
     return send
 end)
 
-pr_lib.callback.register("forge-crafting:GetListItems", function(source, craft_id)
+registerAdminCallback("forge-crafting:GetListItems", function(source, craft_id)
     local result = pr_lib.db.query('SELECT * FROM `forge-crafting-items` WHERE craft_id = ?', { craft_id })
     if not result then return false end
 
@@ -934,27 +1010,32 @@ pr_lib.callback.register("forge-crafting:fetchItemsFromId", function(source, cra
     return send, playerLevel, playerXP
 end)
 
-RegisterNetEvent("forge-crafting:ChangeName", function(id, newname)
-    local src = source
+registerAdminEvent("forge-crafting:ChangeName", function(src, id, newname)
     if pr_lib.framework.GetPlayer(src) then
-        pr_lib.db.execute('UPDATE `forge-crafting` SET craft_name = ? WHERE craft_id = ?', { newname, id })
+        local saved = pr_lib.db.execute('UPDATE `forge-crafting` SET craft_name = ? WHERE craft_id = ?', { newname, id })
+        if not saved then return false end
+        TriggerEvent("forge-crafting:Update")
+        return true
     end
-end)
+end, 'Bancada renomeada')
 
-RegisterNetEvent("forge-crafting:DeleteTable", function(id, name)
-    local src = source
+registerAdminEvent("forge-crafting:DeleteTable", function(src, id, name)
     if pr_lib.framework.GetPlayer(src) then
-        pr_lib.db.execute('DELETE FROM `forge-crafting` WHERE craft_id = ?', { id })
-        pr_lib.db.execute('DELETE FROM `forge-crafting-items` WHERE craft_id = ?', { id })
+        local saved = pr_lib.db.transaction({
+            { query = 'DELETE FROM `forge-crafting-items` WHERE craft_id = ?', values = { id } },
+            { query = 'DELETE FROM `forge-crafting` WHERE craft_id = ?', values = { id } },
+        })
+        if not saved then return false end
         serverNotification(src, locales.main_title, locales.sucessfullydeleted .. ' ' .. (name or ""), "success")
         TriggerEvent("forge-crafting:Update")
+        return true
     end
-end)
+end, 'Bancada excluída')
 
-RegisterNetEvent("forge-crafting:AddItemCrafting", function(data)
-    local src = source
+registerAdminEvent("forge-crafting:AddItemCrafting", function(src, data)
+    if type(data) ~= "table" then return false end
     if pr_lib.framework.GetPlayer(src) then
-        pr_lib.db.insert(
+        local saved = pr_lib.db.insert(
             'INSERT INTO `forge-crafting-items` (craft_id, item, item_label, recipe, time, amount, model, anim, level, xp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             {
                 data.craft_id,
@@ -969,8 +1050,10 @@ RegisterNetEvent("forge-crafting:AddItemCrafting", function(data)
                 tonumber(data.xp) or 10
             }
         )
+        if not saved then return false end
+        return true
     end
-end)
+end, 'Receita adicionada à bancada')
 
 local function loadWorkshops()
     workshops = {}
@@ -1075,42 +1158,44 @@ RegisterNetEvent("forge-crafting:Update", function()
     TriggerClientEvent("forge-crafting:Sync", -1)
 end)
 
-RegisterNetEvent("forge-crafting:ChangeJobs", function(id, jobs)
-    local src = source
+registerAdminEvent("forge-crafting:ChangeJobs", function(src, id, jobs)
     if pr_lib.framework.GetPlayer(src) then
         local row = pr_lib.db.single('SELECT crafting FROM `forge-crafting` WHERE craft_id = ?', { id })
         if row then
             local craftData = json.decode(row.crafting) or {}
             craftData.jobenable = true
-            pr_lib.db.execute('UPDATE `forge-crafting` SET jobs = ?, crafting = ? WHERE craft_id = ?', {
+            local saved = pr_lib.db.execute('UPDATE `forge-crafting` SET jobs = ?, crafting = ? WHERE craft_id = ?', {
                 json.encode(jobs),
                 json.encode(craftData),
                 id
             })
+            if not saved then return false end
             serverNotification(src, locales.main_title, locales.job_successfully_changed, "success")
             TriggerEvent("forge-crafting:Update")
+            return true
         end
     end
-end)
+end, 'Restrições da bancada atualizadas')
 
-RegisterNetEvent("forge-crafting:RemoveRequirement", function(id)
-    local src = source
+registerAdminEvent("forge-crafting:RemoveRequirement", function(src, id)
     if pr_lib.framework.GetPlayer(src) then
         local row = pr_lib.db.single('SELECT crafting FROM `forge-crafting` WHERE craft_id = ?', { id })
         if row then
             local craftData = json.decode(row.crafting) or {}
             craftData.jobenable = false
-            pr_lib.db.execute('UPDATE `forge-crafting` SET jobs = NULL, crafting = ? WHERE craft_id = ?', {
+            local saved = pr_lib.db.execute('UPDATE `forge-crafting` SET jobs = NULL, crafting = ? WHERE craft_id = ?', {
                 json.encode(craftData),
                 id
             })
+            if not saved then return false end
             serverNotification(src, locales.main_title, locales.job_requirement_deleted, "success")
             TriggerEvent("forge-crafting:Update")
+            return true
         end
     end
-end)
+end, 'Restrições da bancada removidas')
 
-pr_lib.callback.register("forge-crafting:CheckOptionsEnable", function(source, id)
+registerAdminCallback("forge-crafting:CheckOptionsEnable", function(source, id)
     local row = pr_lib.db.single('SELECT crafting FROM `forge-crafting` WHERE craft_id = ?', { id })
     if row then
         local craftData = json.decode(row.crafting) or {}
@@ -1288,42 +1373,45 @@ AddEventHandler("playerDropped", function()
     end
 end)
 
-RegisterNetEvent("forge-crafting:UpdatePosition", function(new_position, id, craft_name)
-    local src = source
+registerAdminEvent("forge-crafting:UpdatePosition", function(src, new_position, id, craft_name)
     if pr_lib.framework.GetPlayer(src) then
         local row = pr_lib.db.single('SELECT crafting FROM `forge-crafting` WHERE craft_id = ?', { id })
         if row then
             local craftData = json.decode(row.crafting) or {}
             craftData.propcoords = vector3(new_position.x, new_position.y, new_position.z)
             craftData.heading = new_position.w
-            pr_lib.db.execute('UPDATE `forge-crafting` SET crafting = ? WHERE craft_id = ?', {
+            local saved = pr_lib.db.execute('UPDATE `forge-crafting` SET crafting = ? WHERE craft_id = ?', {
                 json.encode(craftData),
                 id
             })
+            if not saved then return false end
             serverNotification(src, locales.main_title, locales.position_changed .. (craft_name or ""), "success")
             TriggerEvent("forge-crafting:Update")
+            return true
         end
     end
-end)
+end, 'Posição da bancada atualizada')
 
-RegisterNetEvent("forge-crafting:UpdateHeight", function(new_height, id)
-    local src = source
+registerAdminEvent("forge-crafting:UpdateHeight", function(src, new_height, id)
     if pr_lib.framework.GetPlayer(src) then
         local row = pr_lib.db.single('SELECT crafting FROM `forge-crafting` WHERE craft_id = ?', { id })
         if row then
             local craftData = json.decode(row.crafting) or {}
             craftData.offset = tonumber(new_height)
-            pr_lib.db.execute('UPDATE `forge-crafting` SET crafting = ? WHERE craft_id = ?', {
+            local saved = pr_lib.db.execute('UPDATE `forge-crafting` SET crafting = ? WHERE craft_id = ?', {
                 json.encode(craftData),
                 id
             })
+            if not saved then return false end
             TriggerEvent("forge-crafting:Update")
+            return true
         end
     end
-end)
+end, 'Altura da bancada atualizada')
 
 RegisterNetEvent("forge-crafting:UpdateTargetable", function(state, id)
     local src = source
+    if not isPlayerAdmin(src) then return end
     if pr_lib.framework.GetPlayer(src) then
         local row = pr_lib.db.single('SELECT crafting FROM `forge-crafting` WHERE craft_id = ?', { id })
         if row then
@@ -1338,9 +1426,7 @@ RegisterNetEvent("forge-crafting:UpdateTargetable", function(state, id)
     end
 end)
 
-RegisterNetEvent("forge-crafting:UpdateBenchModel", function(id, modelSlug)
-    local src = source
-    if not isPlayerAdmin(src) then return end
+registerAdminEvent("forge-crafting:UpdateBenchModel", function(src, id, modelSlug)
     local modelRow = pr_lib.db.single('SELECT model FROM `forge-crafting-bench-models` WHERE slug = ?', { modelSlug })
     if not modelRow then return end
 
@@ -1349,17 +1435,19 @@ RegisterNetEvent("forge-crafting:UpdateBenchModel", function(id, modelSlug)
         local craftData = json.decode(row.crafting) or {}
         craftData.model = modelRow.model
         craftData.model_slug = modelSlug
-        pr_lib.db.execute('UPDATE `forge-crafting` SET crafting = ?, model_slug = ? WHERE craft_id = ?', {
+        local saved = pr_lib.db.execute('UPDATE `forge-crafting` SET crafting = ?, model_slug = ? WHERE craft_id = ?', {
             json.encode(craftData),
             modelSlug,
             id
         })
+        if not saved then return false end
         TriggerEvent("forge-crafting:Update")
         serverNotification(src, locales.main_title or "Crafting", "Modelo da bancada atualizado para: " .. modelSlug, "success")
+        return true
     end
-end)
+end, 'Modelo da bancada atualizado')
 
-pr_lib.callback.register("forge-crafting:GetEntityModel", function(source, id)
+registerAdminCallback("forge-crafting:GetEntityModel", function(source, id)
     local row = pr_lib.db.single('SELECT crafting FROM `forge-crafting` WHERE craft_id = ?', { id })
     if row then
         local craftData = json.decode(row.crafting) or {}
@@ -1368,7 +1456,7 @@ pr_lib.callback.register("forge-crafting:GetEntityModel", function(source, id)
     return nil
 end)
 
-pr_lib.callback.register("forge-crafting:GetEntityCoords", function(source, id)
+registerAdminCallback("forge-crafting:GetEntityCoords", function(source, id)
     local row = pr_lib.db.single('SELECT crafting FROM `forge-crafting` WHERE craft_id = ?', { id })
     if row then
         local craftData = json.decode(row.crafting) or {}
@@ -1377,57 +1465,70 @@ pr_lib.callback.register("forge-crafting:GetEntityCoords", function(source, id)
     return nil
 end)
 
-RegisterNetEvent("forge-crafting:UpdateBlip", function(blip_data, id, craft_name)
-    local src = source
+registerAdminEvent("forge-crafting:UpdateBlip", function(src, blip_data, id, craft_name)
     if pr_lib.framework.GetPlayer(src) then
         local row = pr_lib.db.single('SELECT crafting FROM `forge-crafting` WHERE craft_id = ?', { id })
         if row then
             local craftData = json.decode(row.crafting) or {}
             craftData.blipenable = true
-            pr_lib.db.execute('UPDATE `forge-crafting` SET crafting = ?, blipdata = ? WHERE craft_id = ?', {
+            local saved = pr_lib.db.execute('UPDATE `forge-crafting` SET crafting = ?, blipdata = ? WHERE craft_id = ?', {
                 json.encode(craftData),
                 json.encode(blip_data),
                 id
             })
+            if not saved then return false end
             serverNotification(src, locales.main_title, locales.position_changed_blip .. (craft_name or ""), "success")
             TriggerEvent("forge-crafting:Update")
+            return true
         end
     end
-end)
+end, 'Blip da bancada atualizado')
 
-RegisterNetEvent("forge-crafting:UpdateItems", function(id, item, need_data, task)
-    local src = source
+registerAdminEvent("forge-crafting:UpdateItems", function(src, id, item, need_data, task)
     if not pr_lib.framework.GetPlayer(src) then return end
 
+    local saved
     if task == "delete" then
-        pr_lib.db.execute('DELETE FROM `forge-crafting-items` WHERE craft_id = ? AND item = ?', { id, item })
+        saved = pr_lib.db.execute('DELETE FROM `forge-crafting-items` WHERE craft_id = ? AND item = ?', { id, item })
+        if not saved then return false end
         serverNotification(src, locales.main_title, locales.success_delete_item, "success")
     elseif task == "time" then
-        pr_lib.db.execute('UPDATE `forge-crafting-items` SET time = ? WHERE craft_id = ? AND item = ?', { need_data, id, item })
+        saved = pr_lib.db.execute('UPDATE `forge-crafting-items` SET time = ? WHERE craft_id = ? AND item = ?', { need_data, id, item })
+        if not saved then return false end
         serverNotification(src, locales.main_title, locales.success_changed_time, "success")
     elseif task == "recipe" then
-        pr_lib.db.execute('UPDATE `forge-crafting-items` SET recipe = ? WHERE craft_id = ? AND item = ?', { json.encode(need_data), id, item })
+        saved = pr_lib.db.execute('UPDATE `forge-crafting-items` SET recipe = ? WHERE craft_id = ? AND item = ?', { json.encode(need_data), id, item })
+        if not saved then return false end
         serverNotification(src, locales.main_title, locales.updated_recipe_for_item, "success")
     elseif task == "label" then
-        pr_lib.db.execute('UPDATE `forge-crafting-items` SET item_label = ? WHERE craft_id = ? AND item = ?', { need_data, id, item })
+        saved = pr_lib.db.execute('UPDATE `forge-crafting-items` SET item_label = ? WHERE craft_id = ? AND item = ?', { need_data, id, item })
+        if not saved then return false end
         serverNotification(src, locales.main_title, locales.item_label_updated, "success")
     elseif task == "amount" then
-        pr_lib.db.execute('UPDATE `forge-crafting-items` SET amount = ? WHERE craft_id = ? AND item = ?', { json.encode(need_data), id, item })
+        saved = pr_lib.db.execute('UPDATE `forge-crafting-items` SET amount = ? WHERE craft_id = ? AND item = ?', { json.encode(need_data), id, item })
+        if not saved then return false end
         serverNotification(src, locales.main_title, locales.item_amount_reward_upd, "success")
     elseif task == "model" then
-        pr_lib.db.execute('UPDATE `forge-crafting-items` SET model = ? WHERE craft_id = ? AND item = ?', { need_data, id, item })
+        saved = pr_lib.db.execute('UPDATE `forge-crafting-items` SET model = ? WHERE craft_id = ? AND item = ?', { need_data, id, item })
+        if not saved then return false end
         serverNotification(src, locales.main_title, locales.item_model_upd, "success")
     elseif task == "anim" then
-        pr_lib.db.execute('UPDATE `forge-crafting-items` SET anim = ? WHERE craft_id = ? AND item = ?', { need_data, id, item })
+        saved = pr_lib.db.execute('UPDATE `forge-crafting-items` SET anim = ? WHERE craft_id = ? AND item = ?', { need_data, id, item })
+        if not saved then return false end
         serverNotification(src, locales.main_title, locales.item_anim_upd, "success")
     elseif task == "level" then
-        pr_lib.db.execute('UPDATE `forge-crafting-items` SET level = ? WHERE craft_id = ? AND item = ?', { need_data, id, item })
+        saved = pr_lib.db.execute('UPDATE `forge-crafting-items` SET level = ? WHERE craft_id = ? AND item = ?', { need_data, id, item })
+        if not saved then return false end
         serverNotification(src, locales.main_title, locales.item_level_upd, "success")
     elseif task == "xp" then
-        pr_lib.db.execute('UPDATE `forge-crafting-items` SET xp = ? WHERE craft_id = ? AND item = ?', { tonumber(need_data) or 10, id, item })
+        saved = pr_lib.db.execute('UPDATE `forge-crafting-items` SET xp = ? WHERE craft_id = ? AND item = ?', { tonumber(need_data) or 10, id, item })
+        if not saved then return false end
         serverNotification(src, locales.main_title, "XP da receita atualizado com sucesso!", "success")
+    else
+        return false, "Alteração inválida."
     end
-end)
+    return true
+end, 'Receita da bancada alterada')
 
 RegisterNetEvent("forge-crafting:KickPlayer", function()
     DropPlayer(source, locales.kick_reason)
@@ -1437,7 +1538,7 @@ end)
 --  Catálogo Global de Receitas
 -- =====================================================
 
-pr_lib.callback.register('forge-crafting:getRecipeCatalog', function(source, filterCategory)
+registerAdminCallback('forge-crafting:getRecipeCatalog', function(source, filterCategory)
     local query = 'SELECT * FROM `forge-crafting-recipe-catalog`'
     local params = {}
     if filterCategory and filterCategory ~= '' and filterCategory ~= 'all' then
@@ -1466,9 +1567,8 @@ pr_lib.callback.register('forge-crafting:getRecipeCatalog', function(source, fil
     return catalog
 end)
 
-pr_lib.callback.register('forge-crafting:saveRecipeToCatalog', function(source, data)
-    if not isPlayerAdmin(source) then return false, "Sem permissão." end
-    if not data or not data.item or data.item == '' then return false, "Nome do item inválido." end
+registerAdminCallback('forge-crafting:saveRecipeToCatalog', function(source, data)
+    if type(data) ~= "table" or type(data.item) ~= "string" or data.item == '' then return false, "Nome do item inválido." end
 
     local recipeJson = type(data.recipe) == "table" and json.encode(data.recipe) or (data.recipe or "[]")
     local time = tonumber(data.time) or 5
@@ -1478,7 +1578,7 @@ pr_lib.callback.register('forge-crafting:saveRecipeToCatalog', function(source, 
     local category = data.category or 'Geral'
     local label = data.item_label or data.item
 
-    pr_lib.db.execute([[
+    local saved = pr_lib.db.execute([[
         INSERT INTO `forge-crafting-recipe-catalog`
         (`item`, `item_label`, `recipe`, `time`, `amount`, `model`, `anim`, `level`, `xp`, `category`)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1505,19 +1605,19 @@ pr_lib.callback.register('forge-crafting:saveRecipeToCatalog', function(source, 
         category
     })
 
+    if not saved then return false, "Falha ao gravar no banco." end
     return true, "Receita salva no catálogo global com sucesso!"
-end)
+end, 'Receita salva no catálogo')
 
-pr_lib.callback.register('forge-crafting:deleteRecipeFromCatalog', function(source, item)
-    if not isPlayerAdmin(source) then return false, "Sem permissão." end
+registerAdminCallback('forge-crafting:deleteRecipeFromCatalog', function(source, item)
     if not item then return false, "Item inválido." end
 
-    pr_lib.db.execute('DELETE FROM `forge-crafting-recipe-catalog` WHERE item = ?', { item })
+    local saved = pr_lib.db.execute('DELETE FROM `forge-crafting-recipe-catalog` WHERE item = ?', { item })
+    if not saved then return false, "Falha ao gravar no banco." end
     return true, "Receita removida do catálogo global."
-end)
+end, 'Receita excluída do catálogo')
 
-pr_lib.callback.register('forge-crafting:linkRecipesToBench', function(source, craft_id, itemNames)
-    if not isPlayerAdmin(source) then return false, "Sem permissão." end
+registerAdminCallback('forge-crafting:linkRecipesToBench', function(source, craft_id, itemNames)
     craft_id = tonumber(craft_id)
     if not craft_id or not itemNames or type(itemNames) ~= "table" or #itemNames == 0 then
         return false, "Nenhuma receita selecionada."
@@ -1540,6 +1640,7 @@ pr_lib.callback.register('forge-crafting:linkRecipesToBench', function(source, c
 
     local addedCount = 0
     local updatedCount = 0
+    local changes = {}
 
     for _, cat in ipairs(catalogRows) do
         local existing = pr_lib.db.single(
@@ -1550,11 +1651,11 @@ pr_lib.callback.register('forge-crafting:linkRecipesToBench', function(source, c
         local recipeJson = type(cat.recipe) == "table" and json.encode(cat.recipe) or cat.recipe
 
         if existing then
-            pr_lib.db.execute([[
+            changes[#changes + 1] = { query = [[
                 UPDATE `forge-crafting-items`
                 SET item_label = ?, recipe = ?, time = ?, amount = ?, model = ?, anim = ?, level = ?, xp = ?
                 WHERE craft_id = ? AND item = ?
-            ]], {
+            ]], values = {
                 cat.item_label,
                 recipeJson,
                 cat.time,
@@ -1565,14 +1666,14 @@ pr_lib.callback.register('forge-crafting:linkRecipesToBench', function(source, c
                 cat.xp,
                 craft_id,
                 cat.item
-            })
+            } }
             updatedCount = updatedCount + 1
         else
-            pr_lib.db.insert([[
+            changes[#changes + 1] = { query = [[
                 INSERT INTO `forge-crafting-items`
                 (craft_id, item, item_label, recipe, time, amount, model, anim, level, xp)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ]], {
+            ]], values = {
                 craft_id,
                 cat.item,
                 cat.item_label,
@@ -1583,11 +1684,12 @@ pr_lib.callback.register('forge-crafting:linkRecipesToBench', function(source, c
                 cat.anim,
                 cat.level,
                 cat.xp
-            })
+            } }
             addedCount = addedCount + 1
         end
     end
 
+    if not pr_lib.db.transaction(changes) then return false, "Falha ao vincular as receitas." end
     TriggerEvent("forge-crafting:Update")
     serverNotification(
         source,
@@ -1597,17 +1699,17 @@ pr_lib.callback.register('forge-crafting:linkRecipesToBench', function(source, c
     )
 
     return true, addedCount, updatedCount
-end)
+end, 'Receitas vinculadas à bancada')
 
-pr_lib.callback.register('forge-crafting:importSharedRecipesToCatalog', function(source)
-    if not isPlayerAdmin(source) then return false, "Sem permissão." end
+registerAdminCallback('forge-crafting:importSharedRecipesToCatalog', function(source)
     if ImportSharedRecipesToCatalog then
         local count = ImportSharedRecipesToCatalog(true)
+        if count == 0 then return false, "Nenhuma receita foi importada." end
         serverNotification(source, locales.main_title or "Crafting", string.format("%d receitas importadas/atualizadas no catálogo global!", count), "success")
         return true, count
     end
     return false, "Função de importação não disponível."
-end)
+end, 'Receitas padrão importadas')
 
 -- =====================================================
 --  Callbacks de Upgrades e Customização de Armas (ox_inventory)

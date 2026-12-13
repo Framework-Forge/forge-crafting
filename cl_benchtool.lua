@@ -14,7 +14,11 @@ local function restoreCameraTunerPlayer()
     end
 end
 
+local admin = ForgeCraftingAdmin
+local openModelDetailMenu
+
 local function notify(title, message, msgType)
+    if admin.notify(message, msgType) then return end
     if pr_lib.notifications and pr_lib.notifications.Notify then
         pr_lib.notifications.Notify({
             title = title or locales.main_title or "Bancada",
@@ -318,7 +322,7 @@ local function spawnAndPlaceProp(modelName, title, cb)
         return
     end
 
-    local confirmedResult, finalResult = gizmoApi.await(obj, {
+    local confirmedResult, finalResult = admin.world(gizmoApi.await, obj, {
         title = title or "Posicionar Bancada (TAB: Modo Precisão)",
         offset = vector3(0.0, 0.0, 0.0),
         precisionMode = false,
@@ -351,7 +355,7 @@ end
 --  Sintonizador de Câmera Focada na Bancada (Órbita e Altura)
 -- =====================================================
 
-local function startBenchCameraTuner(benchBaseCoords, benchHeading, centerCoords, defaultCamOffset, testPed, animDict, animName, finalPedCoords, finalPedHeading, onConfirm, onCancel)
+local function tuneBenchCamera(benchBaseCoords, benchHeading, centerCoords, defaultCamOffset, testPed, animDict, animName, finalPedCoords, finalPedHeading)
     -- O Gizmo encerra a sessao antes de terminar a transicao de 500 ms da
     -- camera do PR Bridge. Se a camera deste tuner nascer durante essa janela,
     -- o cleanup atrasado do Gizmo chama RenderScriptCams(false) e a desativa.
@@ -658,24 +662,27 @@ local function startBenchCameraTuner(benchBaseCoords, benchHeading, centerCoords
         SetEntityVisible(testPed, true, false)
     end
 
-    if cancelled then
-        if onCancel then onCancel() end
-    else
-        -- Os controles ja trabalham no espaco local da bancada. Salvar esse
-        -- estado diretamente evita reler coordenadas de um handle substituido
-        -- ou destruido por outra camera e converte-las novamente.
-        local resultCamOffset = {
-            x = tonumber(string.format("%.3f", camRelX)),
-            y = tonumber(string.format("%.3f", camRelY)),
-            z = tonumber(string.format("%.3f", camRelZ)),
-            rotX = tonumber(string.format("%.1f", camPitch)),
-            rotY = 0.0,
-            rotZ = tonumber(string.format("%.1f", camYawRel)),
-            fov = tonumber(string.format("%.1f", fov))
-        }
+    if cancelled then return end
+    -- Os controles já trabalham no espaço local da bancada.
+    return {
+        x = tonumber(string.format("%.3f", camRelX)),
+        y = tonumber(string.format("%.3f", camRelY)),
+        z = tonumber(string.format("%.3f", camRelZ)),
+        rotX = tonumber(string.format("%.1f", camPitch)),
+        rotY = 0.0,
+        rotZ = tonumber(string.format("%.1f", camYawRel)),
+        fov = tonumber(string.format("%.1f", fov))
+    }
+end
 
-        if onConfirm then onConfirm(resultCamOffset) end
+local function startBenchCameraTuner(benchBaseCoords, benchHeading, centerCoords, defaultCamOffset, testPed,
+    animDict, animName, finalPedCoords, finalPedHeading, onConfirm, onCancel)
+    local result = admin.world(tuneBenchCamera, benchBaseCoords, benchHeading, centerCoords, defaultCamOffset,
+        testPed, animDict, animName, finalPedCoords, finalPedHeading)
+    if result then
+        return onConfirm(result)
     end
+    return onCancel()
 end
 
 AddEventHandler('onClientResourceStop', function(resourceName)
@@ -690,7 +697,7 @@ local function startBenchCreatorFlow(preselectedModel)
     local defaultProp = preselectedModel and preselectedModel.model or "gr_prop_gr_bench_02a"
     local isExisting = preselectedModel ~= nil
 
-    local input = pr_lib.inputDialog("Construtor e Calibrador de Bancada DUI", {
+    local input = admin.inputDialog("Construtor e Calibrador de Bancada DUI", {
         { type = 'input', label = "Nome da Bancada", default = defaultName, required = true, icon = "signature" },
         { type = 'input', label = "Modelo do Prop", default = defaultProp, required = true, icon = "cube" },
         { 
@@ -746,7 +753,7 @@ local function startBenchCreatorFlow(preselectedModel)
             }
 
             local function saveModelToDbAndWorld()
-                pr_lib.callback.trigger('forge-crafting:saveBenchModel', function(ok, err)
+                admin.call('forge-crafting:saveBenchModel', function(ok, err)
                     if ok then
                         notify(locales.main_title, "Modelo de bancada salvo com sucesso!", "success")
 
@@ -764,23 +771,22 @@ local function startBenchCreatorFlow(preselectedModel)
                                 jobenable = false,
                                 blipenable = false
                             }
-                            TriggerServerEvent("forge-crafting:CreateWorkShop", newData)
-                            notify(locales.main_title, "Bancada criada e salva permanentemente no mapa!", "success")
-                            Wait(200)
-                            TriggerServerEvent("forge-crafting:Update")
+                            if admin.write("forge-crafting:CreateWorkShop", newData) then
+                                notify(locales.main_title, "Bancada criada e salva permanentemente no mapa!", "success")
+                            end
                         end
                     else
                         notify(locales.main_title, err or "Erro ao salvar modelo.", "error")
                     end
 
-                    if DoesEntityExist(propObj) and not saveToWorld then
+                    if DoesEntityExist(propObj) then
                         DeleteObject(propObj)
                     end
                 end, tempModel)
             end
 
             -- Perguntar se deseja prosseguir para o posicionamento do Ped e Câmera
-            local wantPedAndCam = pr_lib.alertDialog({
+            local wantPedAndCam = admin.alertDialog({
                 header = "Calibração: Ped & Câmera",
                 content = "DUI calibrada com sucesso!\n\nDeseja posicionar a animação do Ped (Gizmo) e a Câmera (Freecam) agora?",
                 centered = true,
@@ -845,7 +851,7 @@ local function startBenchCreatorFlow(preselectedModel)
                 -- FASE 1: Gizmo no Ped
                 notify(locales.main_title or "Crafting", "Fase 1/2: Ajuste a posição do Ped com o Gizmo (DUI visível na mesa).", "inform")
 
-                local confirmedResult, finalResult = gizmoApi.await(testPed, {
+                local confirmedResult, finalResult = admin.world(gizmoApi.await, testPed, {
                     title = "Ajuste o Ped na Bancada com o Gizmo (TAB: Precisão | ENTER: Confirmar)",
                     offset = vector3(0.0, 0.0, 0.0),
                     precisionMode = false,
@@ -919,10 +925,10 @@ local function startBenchCreatorFlow(preselectedModel)
         -- 2. Modo Capturar 4 Pontos com Laser + Ajuste Fino
         if calibMode == 'capture_4p' then
             notify(locales.main_title, "Mire no prop da bancada para marcar os 4 cantos da face da mesa.", "inform")
-            local ok, captured = captureBenchVertices()
+            local ok, captured = admin.world(captureBenchVertices)
             if ok and captured and #captured == 4 then
                 notify(locales.main_title, "Pontos capturados! Ajuste a altura fina da DUI usando as Setas.", "inform")
-                local tunedOk, tunedOffset = fineTuneBenchHeight(captured, 0.035)
+                local tunedOk, tunedOffset = admin.world(fineTuneBenchHeight, captured, 0.035)
                 finalOffset = tunedOk and tunedOffset or 0.035
 
                 -- Converte as coordenadas globais capturadas em OFFSETS RELATIVOS AO PROP
@@ -955,7 +961,7 @@ local function startBenchCreatorFlow(preselectedModel)
 
         -- 3. Modo Digitar Coordenadas / Offsets Manualmente
         if calibMode == 'manual_coords' then
-            local manualDialog = pr_lib.inputDialog("Coordenadas / Offsets da DUI no Prop", {
+            local manualDialog = admin.inputDialog("Coordenadas / Offsets da DUI no Prop", {
                 { type = 'number', label = "Offset X (Lateral)", default = 0.0, precision = 3, step = 0.01 },
                 { type = 'number', label = "Offset Y (Profundidade)", default = 0.0, precision = 3, step = 0.01 },
                 { type = 'number', label = "Offset Z (Altura do Tampo)", default = 0.85, precision = 3, step = 0.01 },
@@ -1140,7 +1146,7 @@ local function startGizmoPedAndCameraTuner(m)
     -- FASE 1: Gizmo no Ped
     notify(locales.main_title or "Crafting", "Fase 1/2: Ajuste a posição e ângulo do Ped com o Gizmo 3D (DUI visível na bancada).", "inform")
 
-    local confirmedResult, finalResult = gizmoApi.await(testPed, {
+    local confirmedResult, finalResult = admin.world(gizmoApi.await, testPed, {
         title = "Ajuste o Ped na Bancada com o Gizmo (TAB: Precisão | ENTER: Confirmar)",
         offset = vector3(0.0, 0.0, 0.0),
         precisionMode = false,
@@ -1197,7 +1203,7 @@ local function startGizmoPedAndCameraTuner(m)
             }
             m.cam_offset = resultCamOffset
 
-            pr_lib.callback.trigger('forge-crafting:saveBenchModel', function(ok, err)
+            admin.call('forge-crafting:saveBenchModel', function(ok, err)
                 if ok then
                     notify(locales.main_title or "Crafting", "Ped e Câmera salvos com sucesso!", "success")
                 else
@@ -1308,7 +1314,7 @@ local function startGizmoWeaponTuner(m)
 
     notify(locales.main_title or "Crafting", "Ajuste a posição e ângulo da arma com o Gizmo 3D (R: Mover/Girar | TAB: Precisão | ENTER: Confirmar).", "inform")
 
-    local confirmedResult, finalResult = gizmoApi.await(weaponObj, {
+    local confirmedResult, finalResult = admin.world(gizmoApi.await, weaponObj, {
         title = "Posicione e Gire a Arma na Mesa (R: Mover/Girar | TAB: Precisão | ENTER: Salvar)",
         offset = vector3(0.0, 0.0, 0.0),
         precisionMode = false,
@@ -1350,7 +1356,7 @@ local function startGizmoWeaponTuner(m)
     if DoesEntityExist(weaponObj) then DeleteEntity(weaponObj) end
     if DoesEntityExist(testProp) then DeleteObject(testProp) end
 
-    pr_lib.callback.trigger('forge-crafting:saveBenchModel', function(ok, err)
+    admin.call('forge-crafting:saveBenchModel', function(ok, err)
         if ok then
             notify(locales.main_title or "Crafting", "Posicionamento e rotação da arma salvos com sucesso!", "success")
         else
@@ -1360,7 +1366,7 @@ local function startGizmoWeaponTuner(m)
     end, m)
 end
 
-local function openModelDetailMenu(m)
+openModelDetailMenu = function(m)
     local isDefault = m.slug == 'default'
 
     local options = {
@@ -1392,15 +1398,6 @@ local function openModelDetailMenu(m)
             end
         },
         {
-            title = "Testar Visualização da DUI",
-            description = "Spawna a bancada na sua frente temporariamente com a câmera e DUI ativas para testar.",
-            icon = "eye",
-            arrow = true,
-            onSelect = function()
-                testBenchModelPreview(m)
-            end
-        },
-        {
             title = "Ajustar FOV da Câmera (Ângulo de Visão)",
             description = string.format("FOV Atual: %.1f°. Aumente para abrir mais as laterais da câmera ou diminua para aproximar o zoom.", (m.cam_offset and tonumber(m.cam_offset.fov)) or 50.0),
             icon = "camera",
@@ -1410,7 +1407,7 @@ local function openModelDetailMenu(m)
             },
             onSelect = function()
                 local curFov = (m.cam_offset and tonumber(m.cam_offset.fov)) or 50.0
-                local input = pr_lib.inputDialog("Ajustar FOV da Câmera", {
+                local input = admin.inputDialog("Ajustar FOV da Câmera", {
                     { 
                         type = 'slider', 
                         label = "FOV (Graus) - Menor = Zoom / Maior = Abre Laterais", 
@@ -1426,7 +1423,7 @@ local function openModelDetailMenu(m)
                 if not m.cam_offset then m.cam_offset = {} end
                 m.cam_offset.fov = tonumber(string.format("%.1f", input[1]))
 
-                pr_lib.callback.trigger('forge-crafting:saveBenchModel', function(ok, err)
+                admin.call('forge-crafting:saveBenchModel', function(ok, err)
                     if ok then
                         notify(locales.main_title or "Crafting", string.format("FOV da câmera atualizado para %.1f°!", m.cam_offset.fov), "success")
                     else
@@ -1442,7 +1439,7 @@ local function openModelDetailMenu(m)
             icon = "edit",
             arrow = true,
             onSelect = function()
-                local editDialog = pr_lib.inputDialog("Editar: " .. (m.label or m.slug), {
+                local editDialog = admin.inputDialog("Editar: " .. (m.label or m.slug), {
                     { type = 'input', label = "Nome / Rótulo Amigável", default = m.label, required = true },
                     { type = 'input', label = "Modelo do Prop GTA", default = m.model, required = true },
                     { type = 'input', label = "Dicionário de Animação", default = m.anim_dict or 'anim@amb@board_room@diagram_blueprints@', required = true },
@@ -1455,7 +1452,7 @@ local function openModelDetailMenu(m)
                 m.anim_dict = editDialog[3]
                 m.anim_name = editDialog[4]
 
-                pr_lib.callback.trigger('forge-crafting:saveBenchModel', function(ok, err)
+                admin.call('forge-crafting:saveBenchModel', function(ok, err)
                     if ok then
                         notify(locales.main_title or "Crafting", "Modelo atualizado com sucesso!", "success")
                     else
@@ -1474,14 +1471,14 @@ local function openModelDetailMenu(m)
             icon = "trash",
             arrow = true,
             onSelect = function()
-                local confirm = pr_lib.alertDialog({
+                local confirm = admin.alertDialog({
                     header = "Excluir Modelo de Bancada",
                     content = string.format("Tem certeza que deseja excluir o modelo '%s' (%s)?", m.label or m.slug, m.model),
                     centered = true,
                     cancel = true
                 })
                 if confirm == "confirm" then
-                    pr_lib.callback.trigger('forge-crafting:deleteBenchModel', function(ok, err)
+                    admin.call('forge-crafting:deleteBenchModel', function(ok, err)
                         if ok then
                             notify(locales.main_title or "Crafting", "Modelo excluído com sucesso!", "success")
                         else
@@ -1496,23 +1493,35 @@ local function openModelDetailMenu(m)
         }
     end
 
-    pr_lib.RegisterContext({
+    if not admin.hosted() then
+        table.insert(options, 4, {
+            title = "Testar Visualização da DUI",
+            description = "Spawna a bancada na sua frente temporariamente com a câmera e DUI ativas para testar.",
+            icon = "eye",
+            arrow = true,
+            onSelect = function()
+                testBenchModelPreview(m)
+            end
+        })
+    end
+
+    admin.registerContext({
         id = 'forge_crafting_bench_model_detail',
         title = m.label or m.slug,
         menu = 'forge_crafting_bench_models_menu',
         options = options
     })
-    pr_lib.showContext('forge_crafting_bench_model_detail')
+    admin.showContext('forge_crafting_bench_model_detail')
 end
 
 function OpenBenchModelsMenu()
-    pr_lib.callback.trigger('forge-crafting:PermisionCheck', function(hasPerm)
+    admin.call('forge-crafting:PermisionCheck', function(hasPerm)
         if not hasPerm then
             notify(locales.main_title or "Crafting", locales.insufficient_permission or "Sem permissão.", "error")
             return
         end
 
-        pr_lib.callback.trigger('forge-crafting:getBenchModels', function(models)
+        admin.call('forge-crafting:getBenchModels', function(models)
             local options = {}
 
             -- 1. Opção para Cadastrar Novo Modelo
@@ -1522,7 +1531,7 @@ function OpenBenchModelsMenu()
                 icon = "plus",
                 arrow = true,
                 onSelect = function()
-                    local input = pr_lib.inputDialog("Novo Modelo de Bancada", {
+                    local input = admin.inputDialog("Novo Modelo de Bancada", {
                         { type = 'input', label = "Slug Único (identificador)", placeholder = "ex: gr_bench_02a", required = true, icon = "tag" },
                         { type = 'input', label = "Nome / Rótulo Amigável", placeholder = "ex: Bancada Bunker", required = true, icon = "signature" },
                         { type = 'input', label = "Modelo do Prop GTA", placeholder = "ex: gr_prop_gr_bench_02a", required = true, icon = "cube" },
@@ -1545,7 +1554,7 @@ function OpenBenchModelsMenu()
                         cam_offset = { x = -0.15, y = 0.0, z = 0.65 }
                     }
 
-                    local calibChoice = pr_lib.alertDialog({
+                    local calibChoice = admin.alertDialog({
                         header = "Calibração 3D da DUI",
                         content = "Deseja entrar no Modo de Calibração 3D (Gizmo + Raycast 4 Pontos + Altura) agora para este modelo?",
                         centered = true,
@@ -1555,7 +1564,7 @@ function OpenBenchModelsMenu()
                     if calibChoice == "confirm" then
                         startBenchCreatorFlow(newModel)
                     else
-                        pr_lib.callback.trigger('forge-crafting:saveBenchModel', function(ok, err)
+                        admin.call('forge-crafting:saveBenchModel', function(ok, err)
                             if ok then
                                 notify(locales.main_title or "Crafting", "Modelo cadastrado com sucesso!", "success")
                             else
@@ -1594,34 +1603,20 @@ function OpenBenchModelsMenu()
                 }
             end
 
-            pr_lib.RegisterContext({
+            admin.registerContext({
                 id = 'forge_crafting_bench_models_menu',
                 title = "Modelos de Bancadas DUI",
                 menu = 'crafting_list',
                 options = options
             })
-            pr_lib.showContext('forge_crafting_bench_models_menu')
+            admin.showContext('forge_crafting_bench_models_menu')
         end)
     end)
 end
 
-AddEventHandler('forge-crafting:BenchModelsMenu', function()
-    OpenBenchModelsMenu()
+admin.bindMenu('forge-crafting:BenchModelsMenu', OpenBenchModelsMenu)
+admin.bindMenu('forge-crafting:BenchToolMenu', function()
+    admin.call('forge-crafting:PermisionCheck', function(hasPerm)
+        if hasPerm then startBenchCreatorFlow() end
+    end)
 end)
-
--- Registro de Comandos de Calibração e Modelos
-local function registerBenchToolCommand(cmd, fn)
-    RegisterCommand(cmd, function()
-        pr_lib.callback.trigger('forge-crafting:PermisionCheck', function(hasPerm)
-            if hasPerm then
-                fn()
-            else
-                notify(locales.main_title, locales.insufficient_permission or "Sem permissão.", "error")
-            end
-        end)
-    end, false)
-end
-
-registerBenchToolCommand("createbench", function() startBenchCreatorFlow() end)
-registerBenchToolCommand("benchtool", function() startBenchCreatorFlow() end)
-registerBenchToolCommand("calibratedui", function() startBenchCreatorFlow() end)

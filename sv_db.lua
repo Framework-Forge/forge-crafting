@@ -259,7 +259,7 @@ function ImportSharedRecipesToCatalog(forceUpdate)
             for _, rec in ipairs(fileData.items) do
                 local recipeJson = json.encode(rec.recipe or {})
                 if forceUpdate then
-                    pr_lib.db.execute([[
+                    local saved = pr_lib.db.execute([[
                         INSERT INTO `forge-crafting-recipe-catalog`
                         (`item`, `item_label`, `recipe`, `time`, `amount`, `level`, `xp`, `category`)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -280,7 +280,7 @@ function ImportSharedRecipesToCatalog(forceUpdate)
                         10,
                         entry.category
                     })
-                    totalImported = totalImported + 1
+                    if saved then totalImported = totalImported + 1 end
                 else
                     local res = pr_lib.db.execute([[
                         INSERT IGNORE INTO `forge-crafting-recipe-catalog`
